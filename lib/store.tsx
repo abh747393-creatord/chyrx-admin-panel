@@ -650,6 +650,18 @@ export function DataProvider({ children }: { children: ReactNode }) {
     };
   }, [user, load, pushHistory]);
 
+  // Polling fallback: Realtime normally pushes updates the moment the
+  // VPS sync/relay writes, but if the Realtime channel drops (network,
+  // proxy), the panel would sit on stale data until a manual Refresh —
+  // a leaderboard showing old playtime is exactly that symptom. A
+  // silent refetch every 60s (the sync's own cadence) guarantees the
+  // panel self-heals. Silent, so it never flashes the loading state.
+  useEffect(() => {
+    if (!isSupabaseConfigured || !user) return;
+    const timer = setInterval(() => void load(true), 60000);
+    return () => clearInterval(timer);
+  }, [user, load]);
+
   const submitAdminAction = useCallback(
     async (user: SessionUser, target: Player, action: AdminActionType, details: Record<string, unknown>) => {
       const sb = getSupabase();

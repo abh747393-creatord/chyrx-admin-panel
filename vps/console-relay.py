@@ -70,6 +70,7 @@ import os
 import re
 import subprocess
 import time
+import urllib.parse
 import urllib.request
 import urllib.error
 from datetime import datetime, timedelta, timezone
@@ -152,7 +153,10 @@ def run_console_command(command, wait=3.0):
 def sb_request(method, path, body=None, params=None):
     url = f"{SUPABASE_URL}/rest/v1/{path}"
     if params:
-        url += "?" + "&".join(f"{k}={v}" for k, v in params.items())
+        # URL-encode values: a raw ISO timestamp's "+00:00" would be
+        # decoded as a space and PostgREST rejects it (400), and the
+        # in.(...) filter's parens/commas need encoding too.
+        url += "?" + urllib.parse.urlencode(params)
     headers = {
         "apikey": SUPABASE_KEY,
         "Authorization": f"Bearer {SUPABASE_KEY}",
@@ -194,12 +198,19 @@ STALE_MINUTES = 10
 def expire_stale_rows():
     """Mark console_commands / admin_actions rows stuck 'queued' (or a
     console command stuck 'running') for > STALE_MINUTES as failed."""
-    cutoff = (datetime.now(timezone.utc) - timedelta(minutes=STALE_MINUTES)).isoformat()
-    for table, statuses in (("console_commands", ("queued", "running")),
-                            ("admin_actions", ("queued",))):
+    cutoff = (datetime.now(timezone.utc) - timedelta(minutes=STALE_MINUTES)).isoformat().replace("+00:00", "Z")
+    # Per-table columns: console_commands has `command`/`output` but no
+    # `action`; admin_actions has `action`/`result` but no `command`.
+    # Selecting a column the table lacks makes PostgREST return 400
+    # (that is why the first version of this sweep failed every minute).
+    specs = (
+        ("console_commands", ("queued", "running"), "id,command", "output"),
+        ("admin_actions", ("queued",), "id,action", "result"),
+    )
+    for table, statuses, select, result_field in specs:
         try:
             _s, rows = sb_request("GET", table, params={
-                "select": "id,command,action",
+                "select": select,
                 "status": f"in.({','.join(statuses)})",
                 "created_at": f"lt.{cutoff}",
                 "limit": "50",
@@ -209,8 +220,7 @@ def expire_stale_rows():
                 label = row.get("command") or row.get("action") or table
                 fields = {
                     "status": "failed",
-                    ("output" if table == "console_commands" else "result"):
-                        f"Expired — no result after {STALE_MINUTES} minutes "
+                    result_field: f"Expired — no result after {STALE_MINUTES} minutes "
                         f"(relay never picked it up or crashed mid-run). "
                         f"Re-issue the command if still needed.",
                 }
