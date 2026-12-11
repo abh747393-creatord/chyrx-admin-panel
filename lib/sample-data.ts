@@ -42,7 +42,7 @@ export const SAMPLE_DATA: PanelData = {
   },
   players: [
     {
-      uuid: "7f3a9c1e-4b2d-4e8a-9c1f-000000000001",
+      uuid: "bf9ea884-30cf-3777-8794-2573a5aea18a",
       name: "RockyXreal",
       online: true,
       rank: "Owner",
@@ -87,7 +87,7 @@ export const SAMPLE_DATA: PanelData = {
       ],
     },
     {
-      uuid: "7f3a9c1e-4b2d-4e8a-9c1f-000000000002",
+      uuid: "ef4d45e0-8975-32ec-8752-a5b8d3dd698c",
       name: "ChyrX",
       online: true,
       rank: "Content Creator",

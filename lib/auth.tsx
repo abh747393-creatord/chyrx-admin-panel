@@ -246,6 +246,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
       const sessionUser = data.user;
       if (!sessionUser) return { error: "Signup failed — no user returned.", needsConfirmation: false };
+      if (sessionUser.identities && sessionUser.identities.length === 0) {
+        // Supabase returns a user with NO identities (and no session) when
+        // the email is already registered, instead of an error — this is its
+        // anti-enumeration behaviour. Without this check the panel would
+        // wrongly report "email confirmation is ON".
+        return {
+          error: "An account with this Minecraft username already exists — sign in instead.",
+          needsConfirmation: false,
+        };
+      }
       if (!data.session) {
         // Email confirmation is ON in Supabase — the synthetic @chyrx.local
         // address can never receive the confirmation mail, so the account

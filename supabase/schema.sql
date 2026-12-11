@@ -94,7 +94,7 @@ create table if not exists public.admin_actions (
   action text not null,
   details jsonb not null default '{}'::jsonb,
   issued_by uuid references auth.users (id),
-  status text not null default 'queued' check (status in ('queued', 'done', 'failed')),
+  status text not null default 'queued' check (status in ('queued', 'running', 'done', 'failed')),
   result text,
   created_at timestamptz not null default now()
 );

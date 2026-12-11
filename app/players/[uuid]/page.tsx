@@ -61,9 +61,12 @@ export default function PlayerDetailPage() {
   const isAdmin = user?.role === "admin";
   const isOwn = user?.minecraftUuid === uuid;
 
-  // Non-admin users may only view their own profile.
+  // Non-admin users may only view their own profile. Users whose
+  // profiles.minecraft_uuid is not linked yet have no own profile to go to,
+  // so send them to the dashboard instead of stranding them on
+  // "Redirecting…" forever.
   useEffect(() => {
-    if (!loading && user && !isAdmin && user.minecraftUuid && uuid !== user.minecraftUuid) {
+    if (!loading && user && !isAdmin && (!user.minecraftUuid || uuid !== user.minecraftUuid)) {
       router.replace(user.minecraftUuid ? `/players/${user.minecraftUuid}` : "/");
     }
   }, [loading, user, isAdmin, uuid, router]);

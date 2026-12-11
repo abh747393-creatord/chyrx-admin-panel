@@ -37,6 +37,39 @@ interface StoreCtx {
 const Ctx = createContext<StoreCtx | null>(null);
 
 /** Map a Supabase `players` row to the Player type. */
+const ROMAN_NUMERALS = ["", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"];
+
+/**
+ * Enchantments arrive as strings in demo data ("Sharpness V") but the VPS
+ * sync used to write objects ({"id": "minecraft:sharpness", "lvl": 5}).
+ * Normalise both shapes to display strings so the inventory grid never
+ * renders "[object Object]".
+ */
+function formatEnchantment(raw: unknown): string {
+  if (typeof raw === "string") return raw;
+  if (raw && typeof raw === "object") {
+    const o = raw as Record<string, unknown>;
+    const id = String(o.id ?? "");
+    const name = id.split(":", 1).pop() ?? "";
+    const titled = name.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+    const lvl = Number(o.lvl ?? o.level ?? 1);
+    const numeral = ROMAN_NUMERALS[lvl] ?? String(lvl);
+    return `${titled} ${numeral}`.trim();
+  }
+  return String(raw ?? "");
+}
+
+function normalizeItems(items: unknown): Player["inventory"] {
+  if (!Array.isArray(items)) return [];
+  return (items as Record<string, unknown>[]).map((i) => ({
+    slot: Number(i.slot ?? 0),
+    id: String(i.id ?? ""),
+    count: Number(i.count ?? 1),
+    name: String(i.name ?? i.id ?? ""),
+    enchantments: Array.isArray(i.enchantments) ? i.enchantments.map(formatEnchantment) : [],
+  }));
+}
+
 function mapPlayerRow(row: Record<string, unknown>): Player {
   const loc = (row.location as Player["location"] | null) ?? { world: "world", x: 0, y: 0, z: 0 };
   return {
@@ -58,9 +91,9 @@ function mapPlayerRow(row: Record<string, unknown>): Player {
     muted: Boolean(row.muted),
     lastSeen: String(row.last_seen ?? ""),
     location: loc,
-    inventory: (row.inventory as Player["inventory"] | null) ?? [],
-    armor: (row.armor as Player["armor"] | null) ?? [],
-    enderChest: (row.ender_chest as Player["enderChest"] | null) ?? [],
+    inventory: normalizeItems(row.inventory),
+    armor: normalizeItems(row.armor),
+    enderChest: normalizeItems(row.ender_chest),
   };
 }
 
@@ -76,7 +109,43 @@ function saveOverrides(o: Record<string, Partial<Player>>) {
   localStorage.setItem(OVERRIDES_KEY, JSON.stringify(o));
 }
 
-/** Apply an admin action to a player object (demo mode only). */
+/** Offline placeholder server row — shown in live mode when the
+ * server_status row is missing, so demo values are never passed off as live. */
+const OFFLINE_SERVER: PanelData["server"] = {
+  name: "Chyrx",
+  motd: "Live data unavailable — the VPS sync has not reported yet.",
+  version: "Purpur 26.3",
+  java: "80.225.200.239:25565",
+  bedrock: "80.225.200.239:19132",
+  online: false,
+  tps: [0, 0, 0],
+  playersOnline: 0,
+  maxPlayers: 100,
+  uptime: "",
+  seed: "",
+  plugins: [],
+  lastSync: "",
+};
+
+/** Map a Supabase `server_status` row to the panel's ServerInfo shape. */
+function mapServerRow(s: Record<string, unknown> | null, players: Player[]): PanelData["server"] {
+  if (!s) return OFFLINE_SERVER;
+  return {
+    name: "Chyrx",
+    motd: String(s.motd ?? ""),
+    version: String(s.version ?? "Purpur 26.3"),
+    java: "80.225.200.239:25565",
+    bedrock: "80.225.200.239:19132",
+    online: Boolean(s.online),
+    tps: (s.tps as number[] | null) ?? [20, 20, 20],
+    playersOnline: Number(s.players_online ?? players.filter((p) => p.online).length),
+    maxPlayers: Number(s.max_players ?? 100),
+    uptime: String(s.uptime ?? ""),
+    seed: "",
+    plugins: (s.plugins as PanelData["server"]["plugins"] | null) ?? [],
+    lastSync: String(s.updated_at ?? ""),
+  };
+}
 function applyActionToPlayer(p: Player, action: AdminActionType, details: Record<string, unknown>): Player {
   const next = { ...p };
   switch (action) {
@@ -145,6 +214,35 @@ function applyActionToPlayer(p: Player, action: AdminActionType, details: Record
   return next;
 }
 
+/** Translate a panel admin action into the VPS relay's contract
+ * (vps/console-relay.py `action_to_command`). Panel names use `set_*` /
+ * `toggle_op` / `{value}` details; the relay expects `balance_set` /
+ * `rank_set` / `op` / `deop` and `{amount}` / `{group}` / `{item}` details. */
+function toRelayAction(
+  action: AdminActionType,
+  details: Record<string, unknown>,
+): { action: string; details: Record<string, unknown> } {
+  switch (action) {
+    case "set_balance":
+      return { action: "balance_set", details: { amount: details.value } };
+    case "give_balance":
+      return { action: "balance_give", details: { amount: details.value } };
+    case "take_balance":
+      return { action: "balance_take", details: { amount: details.value } };
+    case "set_rank":
+      return { action: "rank_set", details: { group: details.value } };
+    case "toggle_op":
+      return { action: details.value ? "op" : "deop", details: {} };
+    case "give_item":
+      return { action: "give_item", details: { item: details.itemId, count: details.count } };
+    default:
+      // kick, ban, unban, mute, unmute already match; set_playtime,
+      // set_kills, set_quest_points, set_clan pass through and the relay
+      // marks them failed with a clear "unsupported" message.
+      return { action, details };
+  }
+}
+
 const DANGEROUS = ["stop", "restart", "reload", "kill", "op", "deop", "ban", "pardon", "whitelist", "save-off", "execute"];
 
 function simulateConsole(command: string, data: PanelData | null): string {
@@ -194,29 +292,20 @@ export function DataProvider({ children }: { children: ReactNode }) {
           if (!playersRes.error && playersRes.data) {
             const players = (playersRes.data as Record<string, unknown>[]).map(mapPlayerRow);
             const s = serverRes.data as Record<string, unknown> | null;
-            const server: PanelData["server"] = s
-              ? {
-                  name: "Chyrx",
-                  motd: String(s.motd ?? ""),
-                  version: String(s.version ?? "Purpur 26.3"),
-                  java: "80.225.200.239:25565",
-                  bedrock: "80.225.200.239:19132",
-                  online: Boolean(s.online),
-                  tps: (s.tps as number[] | null) ?? [20, 20, 20],
-                  playersOnline: Number(s.players_online ?? players.filter((p) => p.online).length),
-                  maxPlayers: Number(s.max_players ?? 100),
-                  uptime: String(s.uptime ?? ""),
-                  seed: "",
-                  plugins: (s.plugins as PanelData["server"]["plugins"] | null) ?? [],
-                  lastSync: String(s.updated_at ?? ""),
-                }
-              : SAMPLE_DATA.server;
-            setData({ server, players, social: SAMPLE_DATA.social });
+            setData({ server: mapServerRow(s, players), players, social: SAMPLE_DATA.social });
             setLoading(false);
             return;
           }
-          // Supabase reachable but query failed — fall through to demo data.
-          console.warn("Supabase query failed, falling back to demo data:", playersRes.error?.message);
+          // LIVE mode but the players query failed (e.g. RLS misconfigured,
+          // table empty/missing) — NEVER fall through to demo data here:
+          // sample players shown under a "Live (Supabase)" banner would be
+          // mistaken for real players. Show an honest empty state instead.
+          console.warn("Supabase players query failed:", playersRes.error?.message);
+          showToast("Could not load live player data from Supabase — showing an empty list, not demo data.", "warn");
+          const s = serverRes.data as Record<string, unknown> | null;
+          setData({ server: mapServerRow(s, []), players: [], social: SAMPLE_DATA.social });
+          setLoading(false);
+          return;
         }
       }
       // Demo mode: fetch public/demo-data.json, fall back to inline sample.
@@ -262,11 +351,19 @@ export function DataProvider({ children }: { children: ReactNode }) {
       const sb = getSupabase();
       if (sb) {
         // LIVE: queue the action for the VPS relay; never apply directly.
+        // Translate the panel's action names/details into the relay's
+        // contract (vps/console-relay.py `action_to_command`) — the relay
+        // only understands balance_set/balance_give/balance_take/rank_set/
+        // op/deop/kick/ban/unban/mute/unmute/give_item. set_playtime,
+        // set_kills, set_quest_points and set_clan have no in-game command;
+        // they are passed through as-is and the relay marks them failed
+        // with a clear "unsupported" message.
+        const relay = toRelayAction(action, details);
         const { error } = await sb.from("admin_actions").insert({
           target_uuid: target.uuid,
           target_name: target.name,
-          action,
-          details,
+          action: relay.action,
+          details: relay.details,
           issued_by: user.id,
           status: "queued",
         });

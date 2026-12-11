@@ -131,6 +131,23 @@ def human_name(item_id):
     return base.replace("_", " ").title()
 
 
+_ROMAN = ["", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"]
+
+
+def fmt_enchantment(ench_id, lvl):
+    """minecraft:sharpness, 5 -> 'Sharpness V' (the panel's display format).
+
+    Enchantments must be plain strings: the panel renders them with
+    join(", "), so dicts would show up as "[object Object]".
+    """
+    try:
+        lvl = int(lvl)
+    except (ValueError, TypeError):
+        lvl = 1
+    numeral = _ROMAN[lvl] if 0 < lvl < len(_ROMAN) else str(lvl)
+    return f"{human_name(ench_id)} {numeral}"
+
+
 # ---------------------------------------------------------------- console
 
 def console_send(command):
@@ -309,8 +326,7 @@ def parse_item(compound):
         ench = comps.get("minecraft:enchantments")
         if ench:
             for eid, lvl in dict(ench).items():
-                item["enchantments"].append(
-                    {"id": str(eid), "lvl": int(lvl)})
+                item["enchantments"].append(fmt_enchantment(eid, lvl))
         cname = comps.get("minecraft:custom_name")
         if cname:
             try:
@@ -472,15 +488,18 @@ def build_snapshot():
                     except (KeyError, ValueError, TypeError):
                         pass
                     ender.append(item)
-                # armor from the modern `equipment` compound, if present
+                # armor from the modern `equipment` compound, if present.
+                # Slots are NUMBERS (100 boots, 101 leggings, 102
+                # chestplate, 103 helmet) — the panel renders armor slots
+                # 100..103, so string slot names would be invisible there.
                 equip = f.get("equipment")
                 if equip:
-                    for key, slot_name in (
-                            ("head", "helmet"), ("chest", "chestplate"),
-                            ("legs", "leggings"), ("feet", "boots")):
+                    for key, slot_num in (
+                            ("head", 103), ("chest", 102),
+                            ("legs", 101), ("feet", 100)):
                         if key in equip and dict(equip[key]):
                             item = parse_item(equip[key])
-                            item["slot"] = slot_name
+                            item["slot"] = slot_num
                             if not any(a.get("slot") == item["slot"]
                                        for a in armor):
                                 armor.append(item)
@@ -661,8 +680,10 @@ def push_to_supabase(snapshot):
             "uuid": p["uuid"], "name": p["name"], "online": p["online"],
             "rank": p["rank"], "group_name": p["group"],
             "balance": p["balance"], "playtime_ticks": p["playtimeTicks"],
+            "playtime_formatted": p["playtimeFormatted"],
             "kills": p["kills"], "deaths": p["deaths"],
-            "quest_points": p["questPoints"], "clan": p["clan"],
+            "quest_points": p["questPoints"],
+            "quests_completed": p["questsCompleted"], "clan": p["clan"],
             "op": p["op"], "banned": p["banned"], "muted": p["muted"],
             "last_seen": p["lastSeen"], "location": p["location"],
             "inventory": p["inventory"], "armor": p["armor"],

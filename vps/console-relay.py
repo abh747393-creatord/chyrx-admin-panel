@@ -25,9 +25,11 @@ Two modes:
      Runs as a long-lived process (systemd service) or one-shot poll
      with --once.
 
-Action -> command mapping:
+Action -> command mapping (the panel in lib/store.tsx `toRelayAction`
+sends exactly these names — keep the two in sync):
   balance_set  -> eco set <name> <amount>        (details.amount)
   balance_give -> eco give <name> <amount>       (details.amount)
+  balance_take -> eco take <name> <amount>       (details.amount)
   rank_set     -> lp user <name> parent set <group> (details.group)
   op           -> op <name>
   deop         -> deop <name>
@@ -37,6 +39,10 @@ Action -> command mapping:
   mute         -> essentials:mute <name>
   unmute       -> essentials:unmute <name>
   give_item    -> give <name> <item> <count>     (details.item/count)
+
+Actions the panel offers but which have NO in-game command (the relay
+marks them failed with a clear message instead of running anything):
+  set_playtime, set_kills, set_quest_points, set_clan
 
 Run as root or with passwordless sudo - the screen session belongs to
 the `minecraft` user and latest.log is minecraft-owned.
@@ -150,16 +156,24 @@ def update_row(table, row_id, fields):
 
 # ---------------------------------------------------------------- actions
 
+# Actions the panel offers but which have no in-game command to run.
+# They are failed with a clear message rather than "unknown action".
+UNSUPPORTED_ACTIONS = {"set_playtime", "set_kills", "set_quest_points", "set_clan"}
+
+
 def action_to_command(action, target_name, details):
     details = details or {}
-    amount = details.get("amount")
+    # Tolerate the panel's older detail keys as well as the relay's own.
+    amount = details.get("amount", details.get("value"))
     reason = details.get("reason", "")
     if action == "balance_set":
         return f"eco set {target_name} {amount}"
     if action == "balance_give":
         return f"eco give {target_name} {amount}"
+    if action == "balance_take":
+        return f"eco take {target_name} {amount}"
     if action == "rank_set":
-        return f"lp user {target_name} parent set {details.get('group')}"
+        return f"lp user {target_name} parent set {details.get('group', details.get('value'))}"
     if action == "op":
         return f"op {target_name}"
     if action == "deop":
@@ -175,7 +189,7 @@ def action_to_command(action, target_name, details):
     if action == "unmute":
         return f"essentials:unmute {target_name}"
     if action == "give_item":
-        return (f"give {target_name} {details.get('item')} "
+        return (f"give {target_name} {details.get('item', details.get('itemId'))} "
                 f"{details.get('count', 1)}")
     return None
 
@@ -215,13 +229,22 @@ def process_admin_actions():
                 details = {}
         command = action_to_command(action, target, details)
         log(f"admin_actions #{rid}: {action} -> {command!r}")
+        if action in UNSUPPORTED_ACTIONS:
+            update_row("admin_actions", rid,
+                       {"status": "failed",
+                        "result": f"unsupported action: {action} has no in-game command — change it on the server/files directly, not through the panel"})
+            continue
         if not command or "None" in command:
             update_row("admin_actions", rid,
                        {"status": "failed",
                         "result": f"unknown/incomplete action: {action} {details}"})
             continue
         try:
-            update_row("admin_actions", rid, {"status": "running"})
+            # NOTE: no intermediate status='running' update here — the
+            # admin_actions CHECK constraint only allows
+            # ('queued', 'done', 'failed') on the live DB (see
+            # supabase/schema.sql), so a 'running' write would fail with a
+            # check violation and the action would never run.
             output = run_console_command(command)
             update_row("admin_actions", rid,
                        {"status": "done",
