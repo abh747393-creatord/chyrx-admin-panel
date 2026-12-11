@@ -1,0 +1,1131 @@
+{
+  "server": {
+    "name": "Chyrx",
+    "motd": "CHYRX | Java + Bedrock Crossplay | discord.gg/MjNAgXJQA | YouTube: @Chyrx01",
+    "version": "Purpur 26.3",
+    "java": "80.225.200.239:25565",
+    "bedrock": "80.225.200.239:19132",
+    "online": true,
+    "tps": [
+      20.0,
+      20.0,
+      18.2
+    ],
+    "playersOnline": 0,
+    "maxPlayers": 100,
+    "uptime": "17m",
+    "seed": "1224275037559159782",
+    "plugins": [
+      {
+        "name": "ajLeaderboards",
+        "version": "2.11.0"
+      },
+      {
+        "name": "AdvancedBan",
+        "version": "2.3.0"
+      },
+      {
+        "name": "AngelChest",
+        "version": "14.0.0-RC5"
+      },
+      {
+        "name": "AuthMe",
+        "version": "6.0.1-b2770"
+      },
+      {
+        "name": "Autorank",
+        "version": "5.2.5"
+      },
+      {
+        "name": "BetterRTP",
+        "version": "3.6.13"
+      },
+      {
+        "name": "CMILib",
+        "version": "1.6.1.4"
+      },
+      {
+        "name": "ChatSentinel",
+        "version": "2.0.2"
+      },
+      {
+        "name": "Chunky",
+        "version": "?"
+      },
+      {
+        "name": "ChyrxArena",
+        "version": "1.0.0"
+      },
+      {
+        "name": "ChyrxBounty",
+        "version": "1.0.0"
+      },
+      {
+        "name": "ChyrxPaste",
+        "version": "1.0.0"
+      },
+      {
+        "name": "ChyrxShopLimit",
+        "version": "1.0.0"
+      },
+      {
+        "name": "Citizens",
+        "version": "2.0.45-SNAPSHOT (build 4282)"
+      },
+      {
+        "name": "CoreProtect",
+        "version": "21.2"
+      },
+      {
+        "name": "DecentHolograms",
+        "version": "2.10.2"
+      },
+      {
+        "name": "DeluxeMenus",
+        "version": "1.14.1-Release"
+      },
+      {
+        "name": "DiscordSRV",
+        "version": "1.30.5"
+      },
+      {
+        "name": "EconomyShopGUI",
+        "version": "7.3.4"
+      },
+      {
+        "name": "Essentials",
+        "version": "2.22.0"
+      },
+      {
+        "name": "EssentialsChat",
+        "version": "2.22.0"
+      },
+      {
+        "name": "EssentialsSpawn",
+        "version": "2.22.0"
+      },
+      {
+        "name": "ExcellentCrates",
+        "version": "7.3.0"
+      },
+      {
+        "name": "ExcellentEnchants",
+        "version": "5.4.3"
+      },
+      {
+        "name": "FloodPass",
+        "version": "1.0.6"
+      },
+      {
+        "name": "floodgate",
+        "version": "2.2.5-SNAPSHOT (b141-81b65cc)"
+      },
+      {
+        "name": "GSit",
+        "version": "3.8.0"
+      },
+      {
+        "name": "Geyser-Spigot",
+        "version": "2.12.2-SNAPSHOT"
+      },
+      {
+        "name": "GriefPrevention",
+        "version": "16.18.8"
+      },
+      {
+        "name": "GrimAC",
+        "version": "2.3.75-b8fbfd7"
+      },
+      {
+        "name": "LuckPerms",
+        "version": "5.5.93"
+      },
+      {
+        "name": "MyCommand",
+        "version": "5.7.4"
+      },
+      {
+        "name": "nightcore",
+        "version": "2.17.0"
+      },
+      {
+        "name": "Votifier",
+        "version": "2.7.3"
+      },
+      {
+        "name": "Parkour",
+        "version": "7.2.8"
+      },
+      {
+        "name": "PlaceholderAPI",
+        "version": "2.12.3"
+      },
+      {
+        "name": "Quests",
+        "version": "5.3.2-b570"
+      },
+      {
+        "name": "QuickShop-Hikari",
+        "version": "6.3.0.4"
+      },
+      {
+        "name": "SimpleClans",
+        "version": "2.19.2-05e7abc"
+      },
+      {
+        "name": "SkinsRestorer",
+        "version": "15.12.7"
+      },
+      {
+        "name": "TAB",
+        "version": "6.2.1"
+      },
+      {
+        "name": "Vault",
+        "version": "1.7.3-b131"
+      },
+      {
+        "name": "ViaVersion",
+        "version": "5.12.3"
+      },
+      {
+        "name": "VotingPlugin",
+        "version": "7.1.1"
+      },
+      {
+        "name": "WorldEdit",
+        "version": "7.4.6+7648-00664b0"
+      },
+      {
+        "name": "WorldGuard",
+        "version": "7.0.21+2424-da30a99"
+      },
+      {
+        "name": "Multiverse-Core",
+        "version": "5.8.2"
+      },
+      {
+        "name": "packetevents",
+        "version": "2.15.0"
+      },
+      {
+        "name": "zAuctionHouse",
+        "version": "4.0.1.6"
+      },
+      {
+        "name": "zMenu",
+        "version": "1.1.2.1"
+      }
+    ],
+    "lastSync": "2026-12-10T21:20:11.683549Z"
+  },
+  "players": [
+    {
+      "uuid": "00000000-0000-0000-0009-01f48ee221cc",
+      "name": ".deepghosal5623",
+      "online": false,
+      "rank": "Member",
+      "group": "default",
+      "balance": 500.0,
+      "playtimeTicks": 1201,
+      "playtimeFormatted": "1m",
+      "kills": 0,
+      "deaths": 0,
+      "questPoints": 0,
+      "questsCompleted": [],
+      "clan": null,
+      "op": false,
+      "banned": false,
+      "muted": false,
+      "lastSeen": "2026-12-10T12:26:00.198000Z",
+      "location": {
+        "world": "world",
+        "x": -125.5,
+        "y": 72.0,
+        "z": 850.5
+      },
+      "inventory": [
+        {
+          "id": "minecraft:stone_sword",
+          "count": 1,
+          "name": "Stone Sword",
+          "enchantments": [],
+          "slot": 0
+        },
+        {
+          "id": "minecraft:stone_shovel",
+          "count": 1,
+          "name": "Stone Shovel",
+          "enchantments": [],
+          "slot": 1
+        },
+        {
+          "id": "minecraft:stone_pickaxe",
+          "count": 1,
+          "name": "Stone Pickaxe",
+          "enchantments": [],
+          "slot": 2
+        },
+        {
+          "id": "minecraft:stone_axe",
+          "count": 1,
+          "name": "Stone Axe",
+          "enchantments": [],
+          "slot": 3
+        },
+        {
+          "id": "minecraft:cooked_beef",
+          "count": 16,
+          "name": "Cooked Beef",
+          "enchantments": [],
+          "slot": 4
+        },
+        {
+          "id": "minecraft:bread",
+          "count": 16,
+          "name": "Bread",
+          "enchantments": [],
+          "slot": 5
+        },
+        {
+          "id": "minecraft:torch",
+          "count": 32,
+          "name": "Torch",
+          "enchantments": [],
+          "slot": 6
+        },
+        {
+          "id": "minecraft:oak_planks",
+          "count": 32,
+          "name": "Oak Planks",
+          "enchantments": [],
+          "slot": 7
+        },
+        {
+          "id": "minecraft:cobblestone",
+          "count": 32,
+          "name": "Cobblestone",
+          "enchantments": [],
+          "slot": 8
+        }
+      ],
+      "armor": [],
+      "enderChest": []
+    },
+    {
+      "uuid": "00000000-0000-0000-0009-01f49e93ccd1",
+      "name": ".OPDeep1672",
+      "online": false,
+      "rank": "Member",
+      "group": "default",
+      "balance": 500.0,
+      "playtimeTicks": 47512,
+      "playtimeFormatted": "39m",
+      "kills": 0,
+      "deaths": 1,
+      "questPoints": 0,
+      "questsCompleted": [],
+      "clan": null,
+      "op": false,
+      "banned": false,
+      "muted": false,
+      "lastSeen": "2026-12-10T18:39:11.990000Z",
+      "location": {
+        "world": "world",
+        "x": 121.97,
+        "y": 121.06,
+        "z": 45.41
+      },
+      "inventory": [
+        {
+          "id": "minecraft:black_cushion",
+          "count": 1,
+          "name": "Black Cushion",
+          "enchantments": [],
+          "slot": 0
+        }
+      ],
+      "armor": [],
+      "enderChest": []
+    },
+    {
+      "uuid": "00000000-0000-0000-0009-01f8dbc7de09",
+      "name": ".NotKyin0",
+      "online": false,
+      "rank": "Member",
+      "group": "default",
+      "balance": 500.0,
+      "playtimeTicks": 73249,
+      "playtimeFormatted": "1h 1m",
+      "kills": 2,
+      "deaths": 1,
+      "questPoints": 0,
+      "questsCompleted": [],
+      "clan": null,
+      "op": true,
+      "banned": false,
+      "muted": false,
+      "lastSeen": "2026-12-10T20:10:12.925000Z",
+      "location": {
+        "world": "world",
+        "x": 1724.96,
+        "y": 79.5,
+        "z": -1205.63
+      },
+      "inventory": [
+        {
+          "id": "minecraft:black_cushion",
+          "count": 16,
+          "name": "Black Cushion",
+          "enchantments": [],
+          "slot": 0
+        },
+        {
+          "id": "minecraft:grass_block",
+          "count": 1,
+          "name": "Grass Block",
+          "enchantments": [],
+          "slot": 1
+        },
+        {
+          "id": "minecraft:rotten_flesh",
+          "count": 1,
+          "name": "Rotten Flesh",
+          "enchantments": [],
+          "slot": 2
+        },
+        {
+          "id": "minecraft:polished_andesite_stairs",
+          "count": 64,
+          "name": "Polished Andesite Stairs",
+          "enchantments": [],
+          "slot": 3
+        },
+        {
+          "id": "minecraft:cooked_beef",
+          "count": 63,
+          "name": "Cooked Beef",
+          "enchantments": [],
+          "slot": 4
+        },
+        {
+          "id": "minecraft:spruce_door",
+          "count": 1,
+          "name": "Spruce Door",
+          "enchantments": [],
+          "slot": 5
+        },
+        {
+          "id": "minecraft:sand",
+          "count": 1,
+          "name": "Sand",
+          "enchantments": [],
+          "slot": 6
+        },
+        {
+          "id": "minecraft:oak_log",
+          "count": 64,
+          "name": "Oak Log",
+          "enchantments": [],
+          "slot": 7
+        },
+        {
+          "id": "minecraft:oak_wood",
+          "count": 64,
+          "name": "Oak Wood",
+          "enchantments": [],
+          "slot": 8
+        },
+        {
+          "id": "minecraft:black_cushion",
+          "count": 2,
+          "name": "Black Cushion",
+          "enchantments": [],
+          "slot": 9
+        },
+        {
+          "id": "minecraft:quartz_stairs",
+          "count": 64,
+          "name": "Quartz Stairs",
+          "enchantments": [],
+          "slot": 10
+        },
+        {
+          "id": "minecraft:birch_planks",
+          "count": 1,
+          "name": "Birch Planks",
+          "enchantments": [],
+          "slot": 11
+        },
+        {
+          "id": "minecraft:oak_planks",
+          "count": 1,
+          "name": "Oak Planks",
+          "enchantments": [],
+          "slot": 12
+        },
+        {
+          "id": "minecraft:polished_andesite",
+          "count": 1,
+          "name": "Polished Andesite",
+          "enchantments": [],
+          "slot": 13
+        },
+        {
+          "id": "minecraft:gunpowder",
+          "count": 1,
+          "name": "Gunpowder",
+          "enchantments": [],
+          "slot": 14
+        }
+      ],
+      "armor": [],
+      "enderChest": []
+    },
+    {
+      "uuid": "00000000-0000-0000-0009-01fe1d11e6f5",
+      "name": ".Chirag2269",
+      "online": false,
+      "rank": "Member",
+      "group": "default",
+      "balance": 500.0,
+      "playtimeTicks": 6736,
+      "playtimeFormatted": "5m",
+      "kills": 0,
+      "deaths": 0,
+      "questPoints": 0,
+      "questsCompleted": [],
+      "clan": null,
+      "op": false,
+      "banned": false,
+      "muted": false,
+      "lastSeen": "2026-12-10T12:36:28.271000Z",
+      "location": {
+        "world": "world",
+        "x": -142.06,
+        "y": 72.0,
+        "z": 845.58
+      },
+      "inventory": [
+        {
+          "id": "minecraft:stone_sword",
+          "count": 1,
+          "name": "Stone Sword",
+          "enchantments": [],
+          "slot": 0
+        },
+        {
+          "id": "minecraft:stone_shovel",
+          "count": 1,
+          "name": "Stone Shovel",
+          "enchantments": [],
+          "slot": 1
+        },
+        {
+          "id": "minecraft:stone_pickaxe",
+          "count": 1,
+          "name": "Stone Pickaxe",
+          "enchantments": [],
+          "slot": 2
+        },
+        {
+          "id": "minecraft:stone_axe",
+          "count": 1,
+          "name": "Stone Axe",
+          "enchantments": [],
+          "slot": 3
+        },
+        {
+          "id": "minecraft:cooked_beef",
+          "count": 15,
+          "name": "Cooked Beef",
+          "enchantments": [],
+          "slot": 4
+        },
+        {
+          "id": "minecraft:bread",
+          "count": 16,
+          "name": "Bread",
+          "enchantments": [],
+          "slot": 5
+        },
+        {
+          "id": "minecraft:torch",
+          "count": 32,
+          "name": "Torch",
+          "enchantments": [],
+          "slot": 6
+        },
+        {
+          "id": "minecraft:oak_planks",
+          "count": 32,
+          "name": "Oak Planks",
+          "enchantments": [],
+          "slot": 7
+        },
+        {
+          "id": "minecraft:cobblestone",
+          "count": 32,
+          "name": "Cobblestone",
+          "enchantments": [],
+          "slot": 8
+        },
+        {
+          "id": "minecraft:mutton",
+          "count": 1,
+          "name": "Mutton",
+          "enchantments": [],
+          "slot": 9
+        }
+      ],
+      "armor": [],
+      "enderChest": []
+    },
+    {
+      "uuid": "239d2e7b-dcf3-33fa-80a1-26a55117989c",
+      "name": "MADRAxYT",
+      "online": false,
+      "rank": "Member",
+      "group": "default",
+      "balance": 500.0,
+      "playtimeTicks": 60286,
+      "playtimeFormatted": "50m",
+      "kills": 0,
+      "deaths": 1,
+      "questPoints": 0,
+      "questsCompleted": [],
+      "clan": null,
+      "op": false,
+      "banned": false,
+      "muted": false,
+      "lastSeen": "2026-12-09T22:15:49.922000Z",
+      "location": {
+        "world": "world",
+        "x": -124.66,
+        "y": 73.35,
+        "z": 859.86
+      },
+      "inventory": [
+        {
+          "id": "minecraft:stone_bricks",
+          "count": 1,
+          "name": "Stone Bricks",
+          "enchantments": [],
+          "slot": 0
+        },
+        {
+          "id": "minecraft:wheat_seeds",
+          "count": 9,
+          "name": "Wheat Seeds",
+          "enchantments": [],
+          "slot": 1
+        },
+        {
+          "id": "minecraft:dirt",
+          "count": 2,
+          "name": "Dirt",
+          "enchantments": [],
+          "slot": 2
+        },
+        {
+          "id": "minecraft:lantern",
+          "count": 1,
+          "name": "Lantern",
+          "enchantments": [],
+          "slot": 4
+        },
+        {
+          "id": "minecraft:spruce_stairs",
+          "count": 1,
+          "name": "Spruce Stairs",
+          "enchantments": [],
+          "slot": 5
+        },
+        {
+          "id": "minecraft:stone",
+          "count": 1,
+          "name": "Stone",
+          "enchantments": [],
+          "slot": 6
+        },
+        {
+          "id": "minecraft:spruce_planks",
+          "count": 1,
+          "name": "Spruce Planks",
+          "enchantments": [],
+          "slot": 7
+        },
+        {
+          "id": "minecraft:oak_stairs",
+          "count": 1,
+          "name": "Oak Stairs",
+          "enchantments": [],
+          "slot": 8
+        }
+      ],
+      "armor": [],
+      "enderChest": []
+    },
+    {
+      "uuid": "4f44d1da-59a9-39c7-8f46-51d0a15f071b",
+      "name": "SilentBhai_kim",
+      "online": false,
+      "rank": "Member",
+      "group": "default",
+      "balance": 500.0,
+      "playtimeTicks": 4918,
+      "playtimeFormatted": "4m",
+      "kills": 0,
+      "deaths": 0,
+      "questPoints": 0,
+      "questsCompleted": [],
+      "clan": null,
+      "op": false,
+      "banned": false,
+      "muted": false,
+      "lastSeen": "2026-12-10T10:18:41.653000Z",
+      "location": {
+        "world": "world",
+        "x": -127.81,
+        "y": 72.0,
+        "z": 850.81
+      },
+      "inventory": [
+        {
+          "id": "minecraft:stone_sword",
+          "count": 1,
+          "name": "Stone Sword",
+          "enchantments": [],
+          "slot": 0
+        },
+        {
+          "id": "minecraft:stone_shovel",
+          "count": 1,
+          "name": "Stone Shovel",
+          "enchantments": [],
+          "slot": 1
+        },
+        {
+          "id": "minecraft:stone_pickaxe",
+          "count": 1,
+          "name": "Stone Pickaxe",
+          "enchantments": [],
+          "slot": 2
+        },
+        {
+          "id": "minecraft:stone_axe",
+          "count": 1,
+          "name": "Stone Axe",
+          "enchantments": [],
+          "slot": 3
+        },
+        {
+          "id": "minecraft:cooked_beef",
+          "count": 16,
+          "name": "Cooked Beef",
+          "enchantments": [],
+          "slot": 4
+        },
+        {
+          "id": "minecraft:bread",
+          "count": 16,
+          "name": "Bread",
+          "enchantments": [],
+          "slot": 5
+        },
+        {
+          "id": "minecraft:torch",
+          "count": 32,
+          "name": "Torch",
+          "enchantments": [],
+          "slot": 6
+        },
+        {
+          "id": "minecraft:oak_planks",
+          "count": 32,
+          "name": "Oak Planks",
+          "enchantments": [],
+          "slot": 7
+        },
+        {
+          "id": "minecraft:cobblestone",
+          "count": 32,
+          "name": "Cobblestone",
+          "enchantments": [],
+          "slot": 8
+        }
+      ],
+      "armor": [],
+      "enderChest": []
+    },
+    {
+      "uuid": "bf9ea884-30cf-3777-8794-2573a5aea18a",
+      "name": "RockyXreal",
+      "online": false,
+      "rank": "Owner",
+      "group": "owner",
+      "balance": 11784.4,
+      "playtimeTicks": 747052,
+      "playtimeFormatted": "10h 22m",
+      "kills": 45,
+      "deaths": 9,
+      "questPoints": 1,
+      "questsCompleted": [
+        "daily_kill_zombies"
+      ],
+      "clan": null,
+      "op": true,
+      "banned": false,
+      "muted": false,
+      "lastSeen": "2026-12-10T20:10:12.918000Z",
+      "location": {
+        "world": "world",
+        "x": -727.82,
+        "y": 117.24,
+        "z": 688.07
+      },
+      "inventory": [
+        {
+          "id": "minecraft:dirt",
+          "count": 9,
+          "name": "Dirt",
+          "enchantments": [],
+          "slot": 0
+        },
+        {
+          "id": "minecraft:torch",
+          "count": 1,
+          "name": "Torch",
+          "enchantments": [],
+          "slot": 1
+        },
+        {
+          "id": "minecraft:polished_andesite_stairs",
+          "count": 64,
+          "name": "Polished Andesite Stairs",
+          "enchantments": [],
+          "slot": 2
+        },
+        {
+          "id": "minecraft:jungle_fence",
+          "count": 64,
+          "name": "Jungle Fence",
+          "enchantments": [],
+          "slot": 3
+        },
+        {
+          "id": "minecraft:sand",
+          "count": 64,
+          "name": "Sand",
+          "enchantments": [],
+          "slot": 4
+        },
+        {
+          "id": "minecraft:spruce_leaves",
+          "count": 1,
+          "name": "Spruce Leaves",
+          "enchantments": [],
+          "slot": 5
+        },
+        {
+          "id": "minecraft:oak_log",
+          "count": 1,
+          "name": "Oak Log",
+          "enchantments": [],
+          "slot": 6
+        },
+        {
+          "id": "minecraft:oak_leaves",
+          "count": 1,
+          "name": "Oak Leaves",
+          "enchantments": [],
+          "slot": 7
+        },
+        {
+          "id": "minecraft:spruce_planks",
+          "count": 1,
+          "name": "Spruce Planks",
+          "enchantments": [],
+          "slot": 8
+        },
+        {
+          "id": "minecraft:black_cushion",
+          "count": 16,
+          "name": "Black Cushion",
+          "enchantments": [],
+          "slot": 9
+        },
+        {
+          "id": "minecraft:black_cushion",
+          "count": 8,
+          "name": "Black Cushion",
+          "enchantments": [],
+          "slot": 10
+        },
+        {
+          "id": "minecraft:stone_axe",
+          "count": 1,
+          "name": "Stone Axe",
+          "enchantments": [],
+          "slot": 11
+        },
+        {
+          "id": "minecraft:flowering_azalea_leaves",
+          "count": 1,
+          "name": "Flowering Azalea Leaves",
+          "enchantments": [],
+          "slot": 12
+        },
+        {
+          "id": "minecraft:quartz_stairs",
+          "count": 1,
+          "name": "Quartz Stairs",
+          "enchantments": [],
+          "slot": 13
+        },
+        {
+          "id": "minecraft:iron_chestplate",
+          "count": 1,
+          "name": "Iron Chestplate",
+          "enchantments": [],
+          "slot": 14
+        },
+        {
+          "id": "minecraft:oak_sapling",
+          "count": 5,
+          "name": "Oak Sapling",
+          "enchantments": [],
+          "slot": 15
+        },
+        {
+          "id": "minecraft:stick",
+          "count": 4,
+          "name": "Stick",
+          "enchantments": [],
+          "slot": 16
+        },
+        {
+          "id": "minecraft:lantern",
+          "count": 1,
+          "name": "Lantern",
+          "enchantments": [],
+          "slot": 17
+        },
+        {
+          "id": "minecraft:red_tulip",
+          "count": 5,
+          "name": "Red Tulip",
+          "enchantments": [],
+          "slot": 18
+        },
+        {
+          "id": "minecraft:rose_bush",
+          "count": 6,
+          "name": "Rose Bush",
+          "enchantments": [],
+          "slot": 19
+        },
+        {
+          "id": "minecraft:apple",
+          "count": 1,
+          "name": "Apple",
+          "enchantments": [],
+          "slot": 20
+        },
+        {
+          "id": "minecraft:spruce_sapling",
+          "count": 2,
+          "name": "Spruce Sapling",
+          "enchantments": [],
+          "slot": 21
+        },
+        {
+          "id": "minecraft:netherite_sword",
+          "count": 1,
+          "name": "Netherite Sword",
+          "enchantments": [],
+          "slot": 31
+        }
+      ],
+      "armor": [
+        {
+          "id": "minecraft:chainmail_helmet",
+          "count": 1,
+          "name": "Chainmail Helmet",
+          "enchantments": [],
+          "slot": "helmet"
+        },
+        {
+          "id": "minecraft:golden_chestplate",
+          "count": 1,
+          "name": "Golden Chestplate",
+          "enchantments": [],
+          "slot": "chestplate"
+        }
+      ],
+      "enderChest": []
+    },
+    {
+      "uuid": "ef4d45e0-8975-32ec-8752-a5b8d3dd698c",
+      "name": "ChyrX",
+      "online": false,
+      "rank": "Content Creator",
+      "group": "contentcreator",
+      "balance": 3.6,
+      "playtimeTicks": 640141,
+      "playtimeFormatted": "8h 53m",
+      "kills": 61,
+      "deaths": 22,
+      "questPoints": 0,
+      "questsCompleted": [],
+      "clan": null,
+      "op": true,
+      "banned": false,
+      "muted": false,
+      "lastSeen": "2026-12-10T17:56:06.117000Z",
+      "location": {
+        "world": "world",
+        "x": -163.04,
+        "y": 72.0,
+        "z": 818.14
+      },
+      "inventory": [
+        {
+          "id": "minecraft:pointed_dripstone",
+          "count": 5,
+          "name": "Pointed Dripstone",
+          "enchantments": [],
+          "slot": 0
+        },
+        {
+          "id": "minecraft:dripstone_block",
+          "count": 1,
+          "name": "Dripstone Block",
+          "enchantments": [],
+          "slot": 1
+        },
+        {
+          "id": "minecraft:lava_bucket",
+          "count": 1,
+          "name": "Lava Bucket",
+          "enchantments": [],
+          "slot": 2
+        },
+        {
+          "id": "minecraft:mutton",
+          "count": 2,
+          "name": "Mutton",
+          "enchantments": [],
+          "slot": 3
+        },
+        {
+          "id": "minecraft:brown_wool",
+          "count": 1,
+          "name": "Brown Wool",
+          "enchantments": [],
+          "slot": 4
+        },
+        {
+          "id": "minecraft:leather",
+          "count": 2,
+          "name": "Leather",
+          "enchantments": [],
+          "slot": 5
+        },
+        {
+          "id": "minecraft:beef",
+          "count": 1,
+          "name": "Beef",
+          "enchantments": [],
+          "slot": 6
+        },
+        {
+          "id": "minecraft:stone_pickaxe",
+          "count": 1,
+          "name": "Stone Pickaxe",
+          "enchantments": [],
+          "slot": 9
+        },
+        {
+          "id": "minecraft:stone_shovel",
+          "count": 1,
+          "name": "Stone Shovel",
+          "enchantments": [],
+          "slot": 10
+        },
+        {
+          "id": "minecraft:stone_sword",
+          "count": 1,
+          "name": "Stone Sword",
+          "enchantments": [],
+          "slot": 11
+        },
+        {
+          "id": "minecraft:stone_axe",
+          "count": 1,
+          "name": "Stone Axe",
+          "enchantments": [],
+          "slot": 12
+        },
+        {
+          "id": "minecraft:cooked_beef",
+          "count": 15,
+          "name": "Cooked Beef",
+          "enchantments": [],
+          "slot": 13
+        },
+        {
+          "id": "minecraft:bread",
+          "count": 16,
+          "name": "Bread",
+          "enchantments": [],
+          "slot": 14
+        },
+        {
+          "id": "minecraft:torch",
+          "count": 32,
+          "name": "Torch",
+          "enchantments": [],
+          "slot": 15
+        },
+        {
+          "id": "minecraft:oak_planks",
+          "count": 32,
+          "name": "Oak Planks",
+          "enchantments": [],
+          "slot": 16
+        },
+        {
+          "id": "minecraft:cobblestone",
+          "count": 32,
+          "name": "Cobblestone",
+          "enchantments": [],
+          "slot": 17
+        }
+      ],
+      "armor": [],
+      "enderChest": []
+    }
+  ],
+  "social": {
+    "discord": {
+      "name": "CHYRX",
+      "id": "1580130903793991781",
+      "invite": "https://discord.gg/MjNAgXJQA"
+    },
+    "youtube": {
+      "handle": "@Chyrx01",
+      "url": "https://www.youtube.com/@Chyrx01",
+      "subscribers": 684,
+      "videos": 129
+    },
+    "instagram": {
+      "handle": "@chyrx_01",
+      "url": "https://instagram.com/chyrx_01"
+    },
+    "kick": {
+      "handle": "chyrx",
+      "url": "https://kick.com/chyrx"
+    }
+  }
+}

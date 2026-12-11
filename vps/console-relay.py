@@ -1,0 +1,283 @@
+#!/usr/bin/env python3
+"""
+Chyrx Minecraft console relay.
+
+Two modes:
+
+  1. LOCAL TEST MODE (no Supabase env vars):
+         python3 console-relay.py --local "list"
+     Sends the command to the live server console (screen session
+     `minecraft`, user `minecraft`), waits ~3s, prints the new output
+     lines from logs/latest.log. Read-only commands only in testing
+     (list / tps / plugins) - never eco/op/ban from a test run.
+
+  2. LIVE MODE (SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY set):
+     Polls Supabase every 10s for:
+       - console_commands rows with status='queued'
+           (id, command, issued_by, issued_by_name, status, output,
+            created_at, completed_at)
+         -> runs the command, captures log output, marks done/failed.
+       - admin_actions rows with status='queued'
+           (id, target_uuid, target_name, action, details, issued_by,
+            status, result, created_at)
+         -> maps the action to a real in-game command, runs it, stores
+           the result.
+     Runs as a long-lived process (systemd service) or one-shot poll
+     with --once.
+
+Action -> command mapping:
+  balance_set  -> eco set <name> <amount>        (details.amount)
+  balance_give -> eco give <name> <amount>       (details.amount)
+  rank_set     -> lp user <name> parent set <group> (details.group)
+  op           -> op <name>
+  deop         -> deop <name>
+  kick         -> kick <name> [reason]
+  ban          -> ban <name> [reason]
+  unban        -> pardon <name>
+  mute         -> essentials:mute <name>
+  unmute       -> essentials:unmute <name>
+  give_item    -> give <name> <item> <count>     (details.item/count)
+
+Run as root or with passwordless sudo - the screen session belongs to
+the `minecraft` user and latest.log is minecraft-owned.
+"""
+import sys
+sys.path.insert(0, "/home/ubuntu/.local/lib/python3.10/site-packages")
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import time
+import urllib.request
+import urllib.error
+from datetime import datetime, timezone
+from pathlib import Path
+
+MC = Path("/opt/minecraft")
+LOG_PATH = MC / "logs" / "latest.log"
+
+SUPABASE_URL = os.environ.get("SUPABASE_URL", "").rstrip("/")
+SUPABASE_KEY = os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "")
+
+# Commands that are always safe to run from the relay. Anything else is
+# still executed in live mode (admins are trusted), but the local test
+# path refuses state-changing commands unless --force is passed.
+READ_ONLY = {"list", "tps", "plugins", "version", "help", "seed", "gc"}
+
+
+def log(msg):
+    print(f"[{datetime.now(timezone.utc).isoformat()}] {msg}", flush=True)
+
+
+# ---------------------------------------------------------------- console
+
+def send_to_console(command):
+    """Stuff one command into the minecraft screen session."""
+    subprocess.run(
+        ["sudo", "-u", "minecraft", "screen", "-S", "minecraft",
+         "-X", "stuff", command + "\r"],
+        capture_output=True, check=True)
+
+
+def read_log_tail_since(size):
+    try:
+        data = LOG_PATH.read_bytes()[size:]
+    except PermissionError:
+        data = subprocess.run(
+            ["sudo", "tail", "-c", f"+{size + 1}", str(LOG_PATH)],
+            capture_output=True).stdout
+    return data.decode(errors="replace").splitlines()
+
+
+def strip_log_prefix(line):
+    m = re.match(r"^\[[^\]]+\] \[[^\]]+\]: (.*)$", line)
+    return m.group(1) if m else line
+
+
+def run_console_command(command, wait=3.0):
+    """Send a command, wait, return the new log lines it produced."""
+    try:
+        before = LOG_PATH.stat().st_size
+    except OSError:
+        before = 0
+    send_to_console(command)
+    time.sleep(wait)
+    lines = read_log_tail_since(before)
+    # Drop the "CONSOLE issued server command" echo line itself; keep the
+    # actual output. Keep everything else (some commands print many lines).
+    out = []
+    for line in lines:
+        msg = strip_log_prefix(line)
+        if "issued server command" in msg:
+            continue
+        out.append(msg)
+    return "\n".join(out).strip()
+
+
+# ---------------------------------------------------------------- Supabase
+
+def sb_request(method, path, body=None, params=None):
+    url = f"{SUPABASE_URL}/rest/v1/{path}"
+    if params:
+        url += "?" + "&".join(f"{k}={v}" for k, v in params.items())
+    headers = {
+        "apikey": SUPABASE_KEY,
+        "Authorization": f"Bearer {SUPABASE_KEY}",
+        "Content-Type": "application/json",
+        "Prefer": "return=representation,resolution=merge-duplicates",
+    }
+    data = json.dumps(body).encode() if body is not None else None
+    req = urllib.request.Request(url, data=data, headers=headers, method=method)
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        text = resp.read().decode()
+        return resp.status, json.loads(text) if text else None
+
+
+def poll_table(table, status_col="status"):
+    _s, rows = sb_request(
+        "GET", table,
+        params={f"{status_col}": "eq.queued",
+                "order": "created_at.asc", "limit": "10"})
+    return rows or []
+
+
+def update_row(table, row_id, fields):
+    sb_request("PATCH", table,
+               body=fields, params={"id": f"eq.{row_id}"})
+
+
+# ---------------------------------------------------------------- actions
+
+def action_to_command(action, target_name, details):
+    details = details or {}
+    amount = details.get("amount")
+    reason = details.get("reason", "")
+    if action == "balance_set":
+        return f"eco set {target_name} {amount}"
+    if action == "balance_give":
+        return f"eco give {target_name} {amount}"
+    if action == "rank_set":
+        return f"lp user {target_name} parent set {details.get('group')}"
+    if action == "op":
+        return f"op {target_name}"
+    if action == "deop":
+        return f"deop {target_name}"
+    if action == "kick":
+        return f"kick {target_name} {reason}".strip()
+    if action == "ban":
+        return f"ban {target_name} {reason}".strip()
+    if action == "unban":
+        return f"pardon {target_name}"
+    if action == "mute":
+        return f"essentials:mute {target_name}"
+    if action == "unmute":
+        return f"essentials:unmute {target_name}"
+    if action == "give_item":
+        return (f"give {target_name} {details.get('item')} "
+                f"{details.get('count', 1)}")
+    return None
+
+
+def process_console_commands():
+    for row in poll_table("console_commands"):
+        rid = row["id"]
+        command = (row.get("command") or "").strip()
+        log(f"console_commands #{rid}: {command!r}")
+        if not command:
+            update_row("console_commands", rid,
+                       {"status": "failed", "output": "empty command",
+                        "completed_at": datetime.now(timezone.utc).isoformat()})
+            continue
+        try:
+            update_row("console_commands", rid, {"status": "running"})
+            output = run_console_command(command)
+            update_row("console_commands", rid,
+                       {"status": "done", "output": output or "(no output)",
+                        "completed_at": datetime.now(timezone.utc).isoformat()})
+        except Exception as exc:  # noqa: BLE001
+            update_row("console_commands", rid,
+                       {"status": "failed", "output": f"error: {exc}",
+                        "completed_at": datetime.now(timezone.utc).isoformat()})
+
+
+def process_admin_actions():
+    for row in poll_table("admin_actions"):
+        rid = row["id"]
+        action = row.get("action")
+        target = row.get("target_name") or row.get("target_uuid")
+        details = row.get("details") or {}
+        if isinstance(details, str):
+            try:
+                details = json.loads(details)
+            except ValueError:
+                details = {}
+        command = action_to_command(action, target, details)
+        log(f"admin_actions #{rid}: {action} -> {command!r}")
+        if not command or "None" in command:
+            update_row("admin_actions", rid,
+                       {"status": "failed",
+                        "result": f"unknown/incomplete action: {action} {details}"})
+            continue
+        try:
+            update_row("admin_actions", rid, {"status": "running"})
+            output = run_console_command(command)
+            update_row("admin_actions", rid,
+                       {"status": "done",
+                        "result": output or "(no output)"})
+        except Exception as exc:  # noqa: BLE001
+            update_row("admin_actions", rid,
+                       {"status": "failed", "result": f"error: {exc}"})
+
+
+def live_loop(once=False):
+    if not SUPABASE_URL or not SUPABASE_KEY:
+        raise SystemExit("Live mode needs SUPABASE_URL + "
+                         "SUPABASE_SERVICE_ROLE_KEY env vars.")
+    log("Console relay live mode: polling Supabase every 10s")
+    while True:
+        try:
+            process_console_commands()
+            process_admin_actions()
+        except Exception as exc:  # noqa: BLE001
+            log(f"poll cycle error: {exc}")
+        if once:
+            break
+        time.sleep(10)
+
+
+# ---------------------------------------------------------------- CLI
+
+def main():
+    ap = argparse.ArgumentParser(description="Chyrx console relay")
+    ap.add_argument("--local", metavar="COMMAND",
+                    help="Local test mode: run one command, print output")
+    ap.add_argument("--once", action="store_true",
+                    help="Live mode: run a single poll cycle then exit")
+    ap.add_argument("--force", action="store_true",
+                    help="Allow state-changing commands in --local mode")
+    args = ap.parse_args()
+
+    if args.local is not None:
+        cmd = args.local.strip()
+        if not cmd:
+            raise SystemExit("empty command")
+        first = cmd.split()[0].lower()
+        if first not in READ_ONLY and not args.force:
+            raise SystemExit(
+                f"Refusing state-changing command {cmd!r} in local test "
+                f"mode (safe: {sorted(READ_ONLY)}). Use --force if you "
+                f"really mean it.")
+        try:
+            output = run_console_command(cmd)
+        except subprocess.CalledProcessError as exc:
+            raise SystemExit(f"Failed to send to console: {exc}")
+        print(output or "(no output)")
+        return
+
+    live_loop(once=args.once)
+
+
+if __name__ == "__main__":
+    main()

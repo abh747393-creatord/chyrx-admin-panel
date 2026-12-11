@@ -1,0 +1,17 @@
+[Unit]
+Description=Chyrx admin panel console relay (Supabase -> Minecraft console)
+After=minecraft.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+Restart=always
+RestartSec=10
+Environment=PYTHONPATH=/home/ubuntu/.local/lib/python3.10/site-packages
+# REQUIRED before enabling: fill in the real values.
+Environment=SUPABASE_URL=https://<project>.supabase.co
+Environment=SUPABASE_SERVICE_ROLE_KEY=<service-role key>
+ExecStart=/usr/bin/python3 /opt/minecraft/admin-panel/console-relay.py
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,712 @@
+#!/usr/bin/env python3
+"""
+Chyrx Minecraft -> Supabase sync (and local snapshot builder).
+
+Reads REAL data from the live Purpur 26.3 server on this VPS:
+  - world/players/data/<uuid>.dat   (NBT: inventory, armor, ender chest, position)
+  - world/players/stats/<uuid>.json (play_time, mob_kills, player_kills, deaths)
+  - plugins/Essentials/userdata/<uuid>.yml (money, muted, login/logout, location)
+  - plugins/Quests/data/<uuid>.yml (quest points, completed quests)
+  - plugins/SimpleClans/SimpleClans.db (clan membership)
+  - plugins/LuckPerms export (groups) + ops.json + banned-players.json
+  - live console: `list` / `tps` for online players + TPS
+  - plugins/*.jar plugin.yml for the plugin list
+
+Modes:
+  - DRY-RUN (default, no env vars): writes snapshot JSON to
+    /opt/minecraft/admin-panel/snapshot.json and prints a summary.
+  - LIVE (SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY set): upserts into
+    Supabase tables `players` and `server_status` via PostgREST, and
+    still writes the local snapshot JSON.
+
+Run as root (or with sudo) - player .dat files are 0600 minecraft:minecraft.
+Needs nbtlib + PyYAML (installed in ubuntu user site-packages; the script
+adds that path as a fallback).
+"""
+import sys
+sys.path.insert(0, "/home/ubuntu/.local/lib/python3.10/site-packages")
+
+import glob
+import gzip
+import json
+import os
+import re
+import shutil
+import sqlite3
+import subprocess
+import sys
+import time
+import urllib.request
+import urllib.error
+import zipfile
+from datetime import datetime, timezone
+from pathlib import Path
+
+import yaml
+
+try:
+    import nbtlib
+except ImportError:
+    nbtlib = None
+
+MC = Path("/opt/minecraft")
+ADMIN_DIR = MC / "admin-panel"
+SNAPSHOT_PATH = ADMIN_DIR / "snapshot.json"
+
+SUPABASE_URL = os.environ.get("SUPABASE_URL", "").rstrip("/")
+SUPABASE_KEY = os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "")
+
+# ---------------------------------------------------------------- helpers
+
+def log(msg):
+    print(f"[{datetime.now(timezone.utc).isoformat()}] {msg}", flush=True)
+
+
+def read_text(path):
+    """Read a file, falling back to `sudo cat` on permission errors."""
+    try:
+        return Path(path).read_text()
+    except PermissionError:
+        r = subprocess.run(["sudo", "cat", str(path)],
+                           capture_output=True, text=True)
+        if r.returncode == 0:
+            return r.stdout
+        raise
+
+
+def read_bytes(path):
+    try:
+        return Path(path).read_bytes()
+    except PermissionError:
+        r = subprocess.run(["sudo", "cat", str(path)], capture_output=True)
+        if r.returncode == 0:
+            return r.stdout
+        raise
+
+
+def load_yaml(path):
+    try:
+        with open(path) as fh:
+            return yaml.safe_load(fh) or {}
+    except PermissionError:
+        return yaml.safe_load(read_text(path)) or {}
+    except FileNotFoundError:
+        return {}
+
+
+def ms_to_iso(ms):
+    if not ms:
+        return None
+    try:
+        return datetime.fromtimestamp(int(ms) / 1000,
+                                      tz=timezone.utc).isoformat().replace("+00:00", "Z")
+    except (ValueError, OverflowError, OSError):
+        return None
+
+
+def fmt_playtime(ticks):
+    secs = int(ticks) // 20
+    h, rem = divmod(secs, 3600)
+    m = rem // 60
+    if h:
+        return f"{h}h {m}m"
+    return f"{m}m"
+
+
+def fmt_uptime(start_ts):
+    secs = max(0, int(time.time() - start_ts))
+    d, rem = divmod(secs, 86400)
+    h, rem = divmod(rem, 3600)
+    m = rem // 60
+    if d:
+        return f"{d}d {h}h {m}m"
+    if h:
+        return f"{h}h {m}m"
+    return f"{m}m"
+
+
+def human_name(item_id):
+    """minecraft:polished_andesite_stairs -> Polished Andesite Stairs."""
+    base = item_id.split(":", 1)[-1]
+    return base.replace("_", " ").title()
+
+
+# ---------------------------------------------------------------- console
+
+def console_send(command):
+    """Send one command to the Minecraft screen console (read-only safe)."""
+    subprocess.run(
+        ["sudo", "-u", "minecraft", "screen", "-S", "minecraft",
+         "-X", "stuff", command + "\r"],
+        capture_output=True)
+    time.sleep(2.5)
+
+
+def log_lines_since(marker_size):
+    """New lines appended to latest.log since marker_size bytes."""
+    log_path = MC / "logs" / "latest.log"
+    try:
+        data = log_path.read_bytes()[marker_size:]
+    except PermissionError:
+        data = subprocess.run(["sudo", "tail", "-c", f"+{marker_size + 1}",
+                               str(log_path)], capture_output=True).stdout
+    return data.decode(errors="replace").splitlines()
+
+
+def console_query(command, wait=2.5):
+    """Send a command, return the new log lines it produced."""
+    log_path = MC / "logs" / "latest.log"
+    try:
+        before = log_path.stat().st_size
+    except OSError:
+        before = 0
+    console_send(command)
+    time.sleep(wait)
+    return log_lines_since(before)
+
+
+def strip_log_prefix(line):
+    # [02:10:14] [Server thread/INFO]: <message>
+    m = re.match(r"^\[[^\]]+\] \[[^\]]+\]: (.*)$", line)
+    return m.group(1) if m else line
+
+
+# ---------------------------------------------------------------- LuckPerms
+
+def luckperms_groups():
+    """uuid -> primary group, via a fresh `lp export` (fallback: newest export).
+
+    To avoid running a full export every 5 minutes (it can cause a small
+    TPS dip), reuse the newest export file when it is < 1 hour old.
+    """
+    result = {}
+    try:
+        pattern = str(MC / "plugins" / "LuckPerms" / "luckperms-*.json.gz")
+        exports = sorted(glob.glob(pattern), key=os.path.getmtime)
+        newest = exports[-1] if exports else None
+        fresh = newest and (time.time() - os.path.getmtime(newest) < 3600)
+        if not fresh:
+            console_send("lp export")
+            time.sleep(6)
+            exports = sorted(glob.glob(pattern), key=os.path.getmtime)
+            newest = exports[-1] if exports else None
+        if newest:
+            raw = gzip.open(newest, "rt").read()
+            data = json.loads(raw)
+            groups = data.get("groups", {})
+            weights = {}
+            for gname, g in groups.items():
+                for node in g.get("nodes", []):
+                    if node.get("type") == "weight":
+                        try:
+                            weights[gname] = int(node["key"].split(".", 1)[1])
+                        except (ValueError, IndexError):
+                            pass
+            users = data.get("users", {})
+            if isinstance(users, list):
+                users = {u.get("uuid"): u for u in users}
+            for uuid, u in users.items():
+                parents = []
+                for node in u.get("nodes", []):
+                    if node.get("type") == "inheritance" and node.get("value", True):
+                        parents.append(node["key"].split("group.", 1)[-1])
+                parents = [p for p in parents if p != "default"]
+                if parents:
+                    parents.sort(key=lambda g: weights.get(g, 0), reverse=True)
+                    result[uuid.lower()] = parents[0]
+                else:
+                    result[uuid.lower()] = "default"
+            log(f"LuckPerms: groups read for {len(result)} users "
+                f"from {Path(newest).name}")
+    except Exception as exc:  # noqa: BLE001
+        log(f"LuckPerms export failed ({exc}); groups will default")
+    return result
+
+
+# ---------------------------------------------------------------- SimpleClans
+
+def clans_by_uuid():
+    """uuid -> clan name (empty dict when no clans exist)."""
+    out = {}
+    try:
+        db_src = MC / "plugins" / "SimpleClans" / "SimpleClans.db"
+        tmp = Path("/tmp/sc_sync.db")
+        shutil.copy(str(db_src), str(tmp))
+        con = sqlite3.connect(f"file:{tmp}?mode=ro", uri=True)
+        tables = {r[0] for r in con.execute(
+            "SELECT name FROM sqlite_master WHERE type='table'")}
+        if "sc_clans" in tables and "sc_players" in tables:
+            clans = {r[0]: r[1] for r in con.execute(
+                "SELECT id, name FROM sc_clans")}
+            # Membership: SimpleClans links players via the clan tag stored
+            # in sc_players.tag, or via flags JSON; check both.
+            for row in con.execute(
+                    "SELECT uuid, tag, flags FROM sc_players"):
+                uuid, tag, flags = row
+                clan = None
+                if tag:
+                    for cid, cname in clans.items():
+                        crow = con.execute(
+                            "SELECT tag FROM sc_clans WHERE id=?",
+                            (cid,)).fetchone()
+                        if crow and crow[0] == tag:
+                            clan = cname
+                if not clan and flags:
+                    try:
+                        fl = json.loads(flags)
+                        clan = fl.get("clan")
+                    except (ValueError, TypeError):
+                        pass
+                if clan:
+                    out[str(uuid).lower()] = clan
+        con.close()
+    except Exception as exc:  # noqa: BLE001
+        log(f"SimpleClans read failed ({exc}); clans will be null")
+    return out
+
+
+# ---------------------------------------------------------------- plugins
+
+def plugin_list():
+    """Plugin name+version list, cached for 1h (jars rarely change)."""
+    cache = ADMIN_DIR / ".cache_plugins.json"
+    try:
+        if cache.exists() and time.time() - cache.stat().st_mtime < 3600:
+            return json.loads(cache.read_text())
+    except Exception:  # noqa: BLE001
+        pass
+    plugins = []
+    for jar in sorted((MC / "plugins").glob("*.jar")):
+        try:
+            with zipfile.ZipFile(jar) as zf:
+                yml = yaml.safe_load(zf.read("plugin.yml")) or {}
+            plugins.append({"name": str(yml.get("name", jar.stem)),
+                            "version": str(yml.get("version", "?"))})
+        except Exception:  # noqa: BLE001
+            plugins.append({"name": jar.stem, "version": "?"})
+    try:
+        ADMIN_DIR.mkdir(parents=True, exist_ok=True)
+        cache.write_text(json.dumps(plugins))
+    except Exception:  # noqa: BLE001
+        pass
+    return plugins
+
+
+# ---------------------------------------------------------------- items
+
+def parse_item(compound):
+    """One NBT item compound -> snapshot dict."""
+    item_id = str(compound.get("id", "minecraft:air"))
+    count = int(compound.get("count", compound.get("Count", 1)))
+    item = {"id": item_id, "count": count, "name": human_name(item_id),
+            "enchantments": []}
+    comps = compound.get("components")
+    if comps is not None:
+        try:
+            comps = dict(comps)
+        except Exception:  # noqa: BLE001
+            comps = {}
+        ench = comps.get("minecraft:enchantments")
+        if ench:
+            for eid, lvl in dict(ench).items():
+                item["enchantments"].append(
+                    {"id": str(eid), "lvl": int(lvl)})
+        cname = comps.get("minecraft:custom_name")
+        if cname:
+            try:
+                item["name"] = json.loads(str(cname)).get("text", item["name"])
+            except (ValueError, TypeError):
+                item["name"] = str(cname)
+    return item
+
+
+def split_inventory(inv_list):
+    """NBT Inventory list -> (inventory, armor, offhand-as-inventory)."""
+    inventory, armor = [], []
+    armor_slot_names = {100: "boots", 101: "leggings",
+                        102: "chestplate", 103: "helmet"}
+    for raw in inv_list:
+        try:
+            slot = int(raw["Slot"])
+        except (KeyError, ValueError, TypeError):
+            continue
+        item = parse_item(raw)
+        item["slot"] = slot
+        if slot in armor_slot_names:
+            armor.append(item)
+        else:
+            inventory.append(item)
+    inventory.sort(key=lambda i: i["slot"])
+    armor.sort(key=lambda i: i["slot"])
+    return inventory, armor
+
+
+# ---------------------------------------------------------------- main build
+
+def build_snapshot():
+    # ---- names
+    names = {}
+    try:
+        for entry in json.loads(read_text(MC / "usercache.json")):
+            names[entry["uuid"].lower()] = entry["name"]
+    except Exception as exc:  # noqa: BLE001
+        log(f"usercache read failed: {exc}")
+
+    # ---- live console: online players + TPS
+    online_names = []
+    players_online = 0
+    tps = [20.0, 20.0, 20.0]
+    try:
+        lines = console_query("list")
+        for line in lines:
+            msg = strip_log_prefix(line)
+            m = re.search(r"There are (\d+) out of maximum (\d+) players online",
+                          msg)
+            if m:
+                players_online = int(m.group(1))
+        # second line after the count lists names when > 0
+        for line in lines:
+            msg = strip_log_prefix(line)
+            if re.match(r"^[A-Za-z0-9_.]+(, [A-Za-z0-9_.]+)*$", msg.strip()) \
+                    and players_online > 0:
+                online_names = [n.strip() for n in msg.split(",")]
+    except Exception as exc:  # noqa: BLE001
+        log(f"`list` query failed: {exc}")
+    try:
+        lines = console_query("tps")
+        for line in lines:
+            msg = strip_log_prefix(line)
+            m = re.search(
+                r"TPS from last 1m, 5m, 15m:\s*([\d.]+),\s*([\d.]+),\s*([\d.]+)",
+                msg)
+            if m:
+                tps = [float(m.group(i)) for i in (1, 2, 3)]
+    except Exception as exc:  # noqa: BLE001
+        log(f"`tps` query failed: {exc}")
+
+    online_set = {n.lower() for n in online_names}
+
+    # ---- ops / bans
+    op_uuids = set()
+    try:
+        for entry in json.loads(read_text(MC / "ops.json")):
+            op_uuids.add(entry["uuid"].lower())
+    except Exception:  # noqa: BLE001
+        pass
+    banned_uuids = set()
+    try:
+        for entry in json.loads(read_text(MC / "banned-players.json")):
+            banned_uuids.add(entry["uuid"].lower())
+    except Exception:  # noqa: BLE001
+        pass
+
+    groups = luckperms_groups()
+    clan_map = clans_by_uuid()
+
+    # ---- player universe: union of playerdata / userdata / stats
+    uuids = set()
+    for p in (MC / "world" / "players" / "data").glob("*.dat"):
+        uuids.add(p.stem.lower())
+    for p in (MC / "plugins" / "Essentials" / "userdata").glob("*.yml"):
+        uuids.add(p.stem.lower())
+    for p in (MC / "world" / "players" / "stats").glob("*.json"):
+        uuids.add(p.stem.lower())
+
+    rank_display = {
+        "owner": "Owner", "admin": "Admin", "mod": "Moderator",
+        "vip": "VIP", "legend": "Legend", "master": "Master",
+        "elite": "Elite", "pro": "Pro", "noob": "Noob",
+        "rookie": "Rookie", "default": "Member",
+        "contentcreator": "Content Creator",
+    }
+
+    players = []
+    for uuid in sorted(uuids):
+        ess = load_yaml(MC / "plugins" / "Essentials" / "userdata" / f"{uuid}.yml")
+        if ess.get("npc"):
+            # Citizens NPCs get an Essentials file but are not players.
+            continue
+        quest = load_yaml(MC / "plugins" / "Quests" / "data" / f"{uuid}.yml")
+
+        name = (names.get(uuid)
+                or ess.get("last-account-name")
+                or quest.get("lastKnownName")
+                or uuid)
+
+        # stats
+        play_ticks = kills = deaths = 0
+        stats_path = MC / "world" / "players" / "stats" / f"{uuid}.json"
+        try:
+            stats = json.loads(read_text(stats_path)).get("stats", {}) \
+                .get("minecraft:custom", {})
+            play_ticks = int(stats.get("minecraft:play_time", 0))
+            kills = int(stats.get("minecraft:mob_kills", 0)) + \
+                int(stats.get("minecraft:player_kills", 0))
+            deaths = int(stats.get("minecraft:deaths", 0))
+        except Exception:  # noqa: BLE001
+            pass
+
+        # NBT: inventory / armor / ender chest / location
+        inventory, armor, ender, location = [], [], [], None
+        dat_path = MC / "world" / "players" / "data" / f"{uuid}.dat"
+        if nbtlib is not None and dat_path.exists():
+            try:
+                raw = read_bytes(dat_path)
+                import io
+                import tempfile
+                # nbtlib 2.0.4 load() takes a path (or bytes), not a fileobj
+                with tempfile.NamedTemporaryFile(suffix=".dat",
+                                                delete=False) as tf:
+                    tf.write(raw)
+                    tmp_dat = tf.name
+                try:
+                    f = nbtlib.load(tmp_dat)
+                finally:
+                    os.unlink(tmp_dat)
+                inventory, armor = split_inventory(f.get("Inventory", []))
+                ender = []
+                for raw_item in f.get("EnderItems", []):
+                    item = parse_item(raw_item)
+                    try:
+                        item["slot"] = int(raw_item["Slot"])
+                    except (KeyError, ValueError, TypeError):
+                        pass
+                    ender.append(item)
+                # armor from the modern `equipment` compound, if present
+                equip = f.get("equipment")
+                if equip:
+                    for key, slot_name in (
+                            ("head", "helmet"), ("chest", "chestplate"),
+                            ("legs", "leggings"), ("feet", "boots")):
+                        if key in equip and dict(equip[key]):
+                            item = parse_item(equip[key])
+                            item["slot"] = slot_name
+                            if not any(a.get("slot") == item["slot"]
+                                       for a in armor):
+                                armor.append(item)
+                pos = f.get("Pos")
+                dim = str(f.get("Dimension", "minecraft:overworld"))
+                world = {"minecraft:overworld": "world",
+                         "minecraft:the_nether": "world_nether",
+                         "minecraft:the_end": "world_the_end"}.get(dim, dim)
+                if pos is not None:
+                    location = {"world": world,
+                                "x": round(float(pos[0]), 2),
+                                "y": round(float(pos[1]), 2),
+                                "z": round(float(pos[2]), 2)}
+            except Exception as exc:  # noqa: BLE001
+                log(f"NBT read failed for {name} ({uuid}): {exc}")
+        if location is None:
+            # fall back to Essentials last known location
+            lastloc = ess.get("lastlocation") or ess.get("logoutlocation") or {}
+            if lastloc.get("x") is not None:
+                location = {"world": str(lastloc.get("world-name", "world")),
+                            "x": round(float(lastloc["x"]), 2),
+                            "y": round(float(lastloc["y"]), 2),
+                            "z": round(float(lastloc["z"]), 2)}
+
+        # money / muted / last seen
+        try:
+            balance = float(ess.get("money", 0) or 0)
+        except (ValueError, TypeError):
+            balance = 0.0
+        muted = bool(ess.get("muted", False))
+        ts = ess.get("timestamps", {}) or {}
+        last_seen = ms_to_iso(ts.get("logout") or ts.get("login"))
+
+        group = groups.get(uuid, "default")
+        quest_points = quest.get("quest-points", 0) or 0
+        try:
+            quest_points = int(quest_points)
+        except (ValueError, TypeError):
+            quest_points = 0
+        completed = quest.get("completed-Quests", []) or []
+        completed = [str(q) for q in completed]
+
+        players.append({
+            "uuid": uuid,
+            "name": name,
+            "online": name.lower() in online_set or uuid in online_set,
+            "rank": rank_display.get(group, group.title()),
+            "group": group,
+            "balance": balance,
+            "playtimeTicks": play_ticks,
+            "playtimeFormatted": fmt_playtime(play_ticks),
+            "kills": kills,
+            "deaths": deaths,
+            "questPoints": quest_points,
+            "questsCompleted": completed,
+            "clan": clan_map.get(uuid),
+            "op": uuid in op_uuids,
+            "banned": uuid in banned_uuids,
+            "muted": muted,
+            "lastSeen": last_seen,
+            "location": location,
+            "inventory": inventory,
+            "armor": armor,
+            "enderChest": ender,
+        })
+
+    # ---- server status
+    uptime = "?"
+    try:
+        r = subprocess.run(["systemctl", "show", "minecraft",
+                            "--property=ActiveEnterTimestamp"],
+                           capture_output=True, text=True)
+        m = re.search(r"ActiveEnterTimestamp=(.+)", r.stdout)
+        if m and m.group(1).strip():
+            start = datetime.strptime(m.group(1).strip(),
+                                      "%a %Y-%m-%d %H:%M:%S %Z")
+            start = start.replace(tzinfo=timezone.utc)
+            # systemctl prints local time; server TZ is PKT (UTC+5)
+            start_ts = start.timestamp() - 5 * 3600
+            uptime = fmt_uptime(start_ts)
+    except Exception as exc:  # noqa: BLE001
+        log(f"uptime read failed: {exc}")
+
+    version = "Purpur 26.3"
+    try:
+        log_text = read_text(MC / "logs" / "latest.log")
+        m = re.search(r"This server is running Purpur version ([^\s(]+)",
+                      log_text)
+        if m:
+            version = f"Purpur {m.group(1)}"
+    except Exception:  # noqa: BLE001
+        pass
+
+    motd = "CHYRX | Java + Bedrock Crossplay"
+    try:
+        props = read_text(MC / "server.properties")
+        m = re.search(r"^motd=(.+)$", props, re.M)
+        if m:
+            motd = re.sub(r"§.", "", m.group(1))
+            motd = motd.replace("\\:", ":").replace("\\n", " | ").strip()
+    except Exception:  # noqa: BLE001
+        pass
+
+    seed = "1224275037559159782"
+    try:
+        if nbtlib is not None:
+            import tempfile
+            with tempfile.NamedTemporaryFile(suffix=".dat",
+                                            delete=False) as tf:
+                tf.write(read_bytes(MC / "world" / "level.dat"))
+                tmp_level = tf.name
+            try:
+                level = nbtlib.load(tmp_level)
+            finally:
+                os.unlink(tmp_level)
+            data = level.get("Data", {})
+            seed_val = data.get("WorldGenSettings", {}).get("seed")
+            if seed_val is None:
+                seed_val = data.get("seed")
+            if seed_val is not None:
+                seed = str(int(seed_val))
+    except Exception:  # noqa: BLE001
+        pass
+
+    snapshot = {
+        "server": {
+            "name": "Chyrx",
+            "motd": motd,
+            "version": version,
+            "java": "80.225.200.239:25565",
+            "bedrock": "80.225.200.239:19132",
+            "online": True,
+            "tps": tps,
+            "playersOnline": players_online,
+            "maxPlayers": 100,
+            "uptime": uptime,
+            "seed": seed,
+            "plugins": plugin_list(),
+            "lastSync": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+        },
+        "players": players,
+        "social": {
+            "discord": {"name": "CHYRX", "id": "1580130903793991781",
+                        "invite": "https://discord.gg/MjNAgXJQA"},
+            "youtube": {"handle": "@Chyrx01",
+                        "url": "https://www.youtube.com/@Chyrx01",
+                        "subscribers": 684, "videos": 129},
+            "instagram": {"handle": "@chyrx_01",
+                          "url": "https://instagram.com/chyrx_01"},
+            "kick": {"handle": "chyrx", "url": "https://kick.com/chyrx"},
+        },
+    }
+    return snapshot
+
+
+# ---------------------------------------------------------------- Supabase
+
+def sb_request(method, path, body=None):
+    url = f"{SUPABASE_URL}/rest/v1/{path}"
+    headers = {
+        "apikey": SUPABASE_KEY,
+        "Authorization": f"Bearer {SUPABASE_KEY}",
+        "Content-Type": "application/json",
+        "Prefer": "resolution=merge-duplicates",
+    }
+    data = json.dumps(body).encode() if body is not None else None
+    req = urllib.request.Request(url, data=data, headers=headers,
+                                 method=method)
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        return resp.status, resp.read().decode()
+
+
+def push_to_supabase(snapshot):
+    # players: one row per player, upsert on uuid
+    rows = []
+    for p in snapshot["players"]:
+        rows.append({
+            "uuid": p["uuid"], "name": p["name"], "online": p["online"],
+            "rank": p["rank"], "group_name": p["group"],
+            "balance": p["balance"], "playtime_ticks": p["playtimeTicks"],
+            "kills": p["kills"], "deaths": p["deaths"],
+            "quest_points": p["questPoints"], "clan": p["clan"],
+            "op": p["op"], "banned": p["banned"], "muted": p["muted"],
+            "last_seen": p["lastSeen"], "location": p["location"],
+            "inventory": p["inventory"], "armor": p["armor"],
+            "ender_chest": p["enderChest"],
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        })
+    status, _ = sb_request(
+        "POST", "players?on_conflict=uuid", rows)
+    log(f"Supabase players upsert: HTTP {status} ({len(rows)} rows)")
+
+    s = snapshot["server"]
+    row = {"id": 1, "online": s["online"], "tps": s["tps"],
+           "players_online": s["playersOnline"],
+           "max_players": s["maxPlayers"], "uptime": s["uptime"],
+           "version": s["version"], "motd": s["motd"],
+           "plugins": s["plugins"],
+           "updated_at": datetime.now(timezone.utc).isoformat()}
+    status, _ = sb_request("POST", "server_status?on_conflict=id", [row])
+    log(f"Supabase server_status upsert: HTTP {status}")
+
+
+def main():
+    ADMIN_DIR.mkdir(parents=True, exist_ok=True)
+    snapshot = build_snapshot()
+    SNAPSHOT_PATH.write_text(json.dumps(snapshot, indent=2))
+    log(f"Snapshot written: {SNAPSHOT_PATH} "
+        f"({len(snapshot['players'])} players, "
+        f"{snapshot['server']['playersOnline']} online, "
+        f"TPS {snapshot['server']['tps']})")
+    if SUPABASE_URL and SUPABASE_KEY:
+        try:
+            push_to_supabase(snapshot)
+            log("Live Supabase push: DONE")
+        except urllib.error.HTTPError as exc:
+            log(f"Live Supabase push FAILED: HTTP {exc.code} "
+                f"{exc.read().decode()[:300]}")
+            raise SystemExit(1)
+        except Exception as exc:  # noqa: BLE001
+            log(f"Live Supabase push FAILED: {exc}")
+            raise SystemExit(1)
+    else:
+        log("DRY-RUN mode: SUPABASE_URL/SUPABASE_SERVICE_ROLE_KEY not set, "
+            "no live push (snapshot.json only).")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,11 @@
+[Unit]
+Description=Chyrx admin panel data sync (dry-run: snapshot.json only)
+After=minecraft.service
+
+[Service]
+Type=oneshot
+Environment=PYTHONPATH=/home/ubuntu/.local/lib/python3.10/site-packages
+# Uncomment the two lines below to enable the live Supabase push:
+# Environment=SUPABASE_URL=https://<project>.supabase.co
+# Environment=SUPABASE_SERVICE_ROLE_KEY=<service-role key>
+ExecStart=/usr/bin/python3 /opt/minecraft/admin-panel/sync-to-supabase.py
