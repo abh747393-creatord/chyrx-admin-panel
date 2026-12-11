@@ -100,7 +100,11 @@ export type AdminActionType =
   | "unban"
   | "mute"
   | "unmute"
-  | "give_item";
+  | "give_item"
+  | "remove_item"
+  | "clear_inventory"
+  | "heal"
+  | "feed";
 
 export const RANK_GROUPS = [
   "owner",

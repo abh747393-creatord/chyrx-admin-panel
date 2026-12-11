@@ -39,10 +39,21 @@ sends exactly these names — keep the two in sync):
   mute         -> essentials:mute <name>
   unmute       -> essentials:unmute <name>
   give_item    -> give <name> <item> <count>     (details.item/count)
+  remove_item  -> clear <name> <item> <count>    (details.item/count)
+                  (main inventory only; player must be online)
+  clear_inventory -> clear <name>                (main inventory only)
+  heal         -> heal <name>                    (Essentials; online only)
+  feed         -> feed <name>                    (Essentials; online only)
+  set_quest_points -> questadmin points <name> <amount>
+                  (Quests plugin: /questadmin points <player> <amount>)
 
 Actions the panel offers but which have NO in-game command (the relay
 marks them failed with a clear message instead of running anything):
-  set_playtime, set_kills, set_quest_points, set_clan
+  set_playtime, set_kills, set_clan
+(playtime/kills live in player statistics JSON — no safe console command
+sets them; clan membership lives in SimpleClans' live SQLite DB — no
+admin command force-sets a player's clan. The panel disables these
+controls instead of queueing them.)
 
 Run as root or with passwordless sudo - the screen session belongs to
 the `minecraft` user and latest.log is minecraft-owned.
@@ -158,7 +169,33 @@ def update_row(table, row_id, fields):
 
 # Actions the panel offers but which have no in-game command to run.
 # They are failed with a clear message rather than "unknown action".
-UNSUPPORTED_ACTIONS = {"set_playtime", "set_kills", "set_quest_points", "set_clan"}
+# (set_quest_points IS supported now — Quests' /questadmin points.)
+UNSUPPORTED_ACTIONS = {"set_playtime", "set_kills", "set_clan"}
+
+# Actions that only make sense for an online player. The relay checks the
+# target's synced online flag first and fails fast with a clear message
+# instead of sending a command that silently does nothing.
+ONLINE_REQUIRED_ACTIONS = {"remove_item", "clear_inventory", "heal", "feed"}
+
+
+def target_online(target_uuid):
+    """Online flag of a player from the Supabase players table.
+
+    Returns True/False, or None when the row is missing or the lookup
+    itself fails (caller treats None as "unknown" and proceeds — the
+    command output then reveals the truth).
+    """
+    if not target_uuid:
+        return None
+    try:
+        _s, rows = sb_request("GET", "players",
+                              params={"uuid": f"eq.{target_uuid}",
+                                      "select": "online"})
+        if rows:
+            return bool(rows[0].get("online"))
+    except Exception as exc:  # noqa: BLE001
+        log(f"online check failed for {target_uuid}: {exc}")
+    return None
 
 
 def action_to_command(action, target_name, details):
@@ -191,6 +228,20 @@ def action_to_command(action, target_name, details):
     if action == "give_item":
         return (f"give {target_name} {details.get('item', details.get('itemId'))} "
                 f"{details.get('count', 1)}")
+    if action == "remove_item":
+        # /clear only touches the main inventory (36 slots) — never armor
+        # or the ender chest. Removing the whole stack: count comes from
+        # the panel's slot.
+        return (f"clear {target_name} {details.get('item', details.get('itemId'))} "
+                f"{details.get('count', 1)}")
+    if action == "clear_inventory":
+        return f"clear {target_name}"
+    if action == "heal":
+        return f"heal {target_name}"
+    if action == "feed":
+        return f"feed {target_name}"
+    if action == "set_quest_points":
+        return f"questadmin points {target_name} {amount}"
     return None
 
 
@@ -239,6 +290,16 @@ def process_admin_actions():
                        {"status": "failed",
                         "result": f"unknown/incomplete action: {action} {details}"})
             continue
+        if action in ONLINE_REQUIRED_ACTIONS:
+            # Fail fast when the target is offline (synced flag, up to 5
+            # min stale) — /clear, /heal and /feed on an offline player
+            # would silently do nothing.
+            online = target_online(row.get("target_uuid"))
+            if online is False:
+                update_row("admin_actions", rid,
+                           {"status": "failed",
+                            "result": f"player must be online for {action} — {target} is offline"})
+                continue
         try:
             # NOTE: no intermediate status='running' update here — the
             # admin_actions CHECK constraint only allows
@@ -246,9 +307,16 @@ def process_admin_actions():
             # supabase/schema.sql), so a 'running' write would fail with a
             # check violation and the action would never run.
             output = run_console_command(command)
-            update_row("admin_actions", rid,
-                       {"status": "done",
-                        "result": output or "(no output)"})
+            if "No player was found" in output:
+                # Backstop for a stale online flag (player logged off after
+                # the last sync): the command found nobody to act on.
+                update_row("admin_actions", rid,
+                           {"status": "failed",
+                            "result": f"player must be online for {action} — no such player online: {output}"})
+            else:
+                update_row("admin_actions", rid,
+                           {"status": "done",
+                            "result": output or "(no output)"})
         except Exception as exc:  # noqa: BLE001
             update_row("admin_actions", rid,
                        {"status": "failed", "result": f"error: {exc}"})

@@ -57,12 +57,26 @@ function ItemIcon({ item }: { item: InventoryItem }) {
   );
 }
 
-function ItemCell({ item }: { item: InventoryItem | null }) {
+function ItemCell({ item, onRemove }: { item: InventoryItem | null; onRemove?: (item: InventoryItem) => void }) {
   if (!item) return <div className="inv-slot empty" />;
   const title = `${item.name} ×${item.count}${item.enchantments.length ? `\n${item.enchantments.join(", ")}` : ""}\n${item.id}`;
   return (
     <div className="inv-slot" title={title}>
       <span className="inv-count">×{item.count}</span>
+      {onRemove && (
+        <button
+          type="button"
+          className="inv-remove"
+          title={`Remove ${item.name} ×${item.count} from inventory`}
+          aria-label={`Remove ${item.name}`}
+          onClick={(e) => {
+            e.stopPropagation();
+            onRemove(item);
+          }}
+        >
+          ×
+        </button>
+      )}
       <ItemIcon key={item.id} item={item} />
       <span className="inv-name">{item.name}</span>
       {item.enchantments.length > 0 && <span className="inv-ench">{item.enchantments.join(", ")}</span>}
@@ -70,7 +84,7 @@ function ItemCell({ item }: { item: InventoryItem | null }) {
   );
 }
 
-function InventoryGrid({ title, items, slots }: { title: string; items: InventoryItem[]; slots: number }) {
+function InventoryGrid({ title, items, slots, onRemoveItem }: { title: string; items: InventoryItem[]; slots: number; onRemoveItem?: (item: InventoryItem) => void }) {
   const bySlot = new Map(items.map((i) => [i.slot, i]));
   // Inventory slots are 0..35, armor 100..103, ender chest 0..26.
   const base = slots === 36 ? 0 : slots === 4 ? 100 : 0;
@@ -79,7 +93,7 @@ function InventoryGrid({ title, items, slots }: { title: string; items: Inventor
       <div className="inv-row-label">{title}</div>
       <div className="inv-grid">
         {Array.from({ length: slots }, (_, i) => (
-          <ItemCell key={i} item={bySlot.get(base + i) ?? null} />
+          <ItemCell key={i} item={bySlot.get(base + i) ?? null} onRemove={onRemoveItem} />
         ))}
       </div>
     </div>
@@ -99,7 +113,6 @@ export default function PlayerDetailPage() {
   const [playtimeInput, setPlaytimeInput] = useState("");
   const [killsInput, setKillsInput] = useState("");
   const [questInput, setQuestInput] = useState("");
-  const [clanInput, setClanInput] = useState("");
   const [itemId, setItemId] = useState("minecraft:diamond");
   const [itemCount, setItemCount] = useState("1");
   const [busy, setBusy] = useState(false);
@@ -125,7 +138,6 @@ export default function PlayerDetailPage() {
       setPlaytimeInput(String(player.playtimeTicks));
       setKillsInput(String(player.kills));
       setQuestInput(String(player.questPoints));
-      setClanInput(player.clan ?? "");
     }
   }, [player]);
 
@@ -227,7 +239,47 @@ export default function PlayerDetailPage() {
         <div className="card">
           <h2>Inventory</h2>
           <InventoryGrid title="Armor" items={player.armor} slots={4} />
-          <InventoryGrid title="Inventory (36 slots)" items={player.inventory} slots={36} />
+          <InventoryGrid
+            title="Inventory (36 slots)"
+            items={player.inventory}
+            slots={36}
+            // Remove buttons only on the main inventory: /clear cannot
+            // touch armor or the ender chest, so those grids have none.
+            onRemoveItem={
+              isAdmin
+                ? (item) => {
+                    if (
+                      confirm(
+                        `Remove ${item.name} ×${item.count} from ${player.name}'s inventory? The player must be online.`,
+                      )
+                    )
+                      void run("remove_item", { itemId: item.id, count: item.count, slot: item.slot });
+                  }
+                : undefined
+            }
+          />
+          {isAdmin && (
+            <div style={{ marginTop: 10, display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+              <button
+                className="btn-danger"
+                disabled={busy || player.inventory.length === 0}
+                onClick={() => {
+                  if (
+                    confirm(
+                      `Clear ALL items from ${player.name}'s main inventory? This cannot be undone. Armor and ender chest are not touched. The player must be online.`,
+                    )
+                  )
+                    void run("clear_inventory", {});
+                }}
+              >
+                Clear inventory
+              </button>
+              <span className="small muted">
+                Removal works on the main inventory only — /clear cannot touch armor or the ender chest, and the
+                player must be online.
+              </span>
+            </div>
+          )}
           <InventoryGrid title="Ender Chest (27 slots)" items={player.enderChest} slots={27} />
         </div>
       </div>
@@ -286,51 +338,35 @@ export default function PlayerDetailPage() {
               <button
                 className="btn-primary"
                 disabled={busy}
-                onClick={() => void run("set_rank", { value: rankInput, label: rankLabel(rankInput) })}
+                onClick={() => {
+                  if (confirm(`Change ${player.name}'s rank to ${rankLabel(rankInput)} (${rankInput})?`))
+                    void run("set_rank", { value: rankInput, label: rankLabel(rankInput) });
+                }}
               >
                 Set rank
               </button>
 
               <h3 className="mt">Clan</h3>
-              <div className="field">
-                <input placeholder="Clan name (empty = none)" value={clanInput} onChange={(e) => setClanInput(e.target.value)} />
-              </div>
-              <button disabled={busy} onClick={() => void run("set_clan", { value: clanInput.trim() || null })}>
-                Set clan
-              </button>
+              <p className="small muted">
+                Current clan: {player.clan ?? "—"}. Changing clan from the panel isn&apos;t supported yet — clan
+                membership lives in SimpleClans and has no safe admin command, so use /clan commands in-game.
+              </p>
             </div>
 
             <div>
               <h3>Stats</h3>
               <div className="field">
                 <label>Playtime (ticks, 20 ticks = 1s)</label>
-                <input type="number" value={playtimeInput} onChange={(e) => setPlaytimeInput(e.target.value)} />
+                <input type="number" value={playtimeInput} disabled readOnly />
               </div>
-              <button
-                disabled={busy}
-                onClick={() => {
-                  const v = Number(playtimeInput);
-                  if (Number.isNaN(v)) return showToast("Enter a valid tick count.", "warn");
-                  const mins = Math.round(v / 1200);
-                  void run("set_playtime", { value: v, label: mins >= 60 ? `${Math.floor(mins / 60)}h ${mins % 60}m` : `${mins}m` });
-                }}
-              >
-                Set playtime
-              </button>
               <div className="field mt">
                 <label>Kills</label>
-                <input type="number" value={killsInput} onChange={(e) => setKillsInput(e.target.value)} />
+                <input type="number" value={killsInput} disabled readOnly />
               </div>
-              <button
-                disabled={busy}
-                onClick={() => {
-                  const v = Number(killsInput);
-                  if (Number.isNaN(v)) return showToast("Enter a valid number.", "warn");
-                  void run("set_kills", { value: v });
-                }}
-              >
-                Set kills
-              </button>
+              <p className="small muted">
+                Playtime and kills are tracked in player statistics — there is no safe in-game command to set them,
+                so they are read-only here.
+              </p>
               <div className="field mt">
                 <label>Quest points</label>
                 <input type="number" value={questInput} onChange={(e) => setQuestInput(e.target.value)} />
@@ -370,6 +406,12 @@ export default function PlayerDetailPage() {
 
               <h3 className="mt">Moderation</h3>
               <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                <button disabled={busy} onClick={() => void run("heal", {})}>
+                  Heal
+                </button>
+                <button disabled={busy} onClick={() => void run("feed", {})}>
+                  Feed
+                </button>
                 <button disabled={busy} onClick={() => void run("toggle_op", { value: !player.op })}>
                   {player.op ? "Remove OP" : "Give OP"}
                 </button>

@@ -211,6 +211,21 @@ function applyActionToPlayer(p: Player, action: AdminActionType, details: Record
       next.inventory = [...p.inventory, item];
       break;
     }
+    case "remove_item": {
+      // Remove the stack at the given slot (falls back to matching item id).
+      const slot = Number(details.slot);
+      next.inventory = p.inventory.filter((i) =>
+        Number.isNaN(slot) ? i.id !== String(details.itemId) : i.slot !== slot,
+      );
+      break;
+    }
+    case "clear_inventory":
+      next.inventory = [];
+      break;
+    case "heal":
+    case "feed":
+      // No health/hunger state in demo data — nothing to change locally.
+      break;
   }
   return next;
 }
@@ -232,16 +247,62 @@ function toRelayAction(
       return { action: "balance_take", details: { amount: details.value } };
     case "set_rank":
       return { action: "rank_set", details: { group: details.value } };
+    case "set_quest_points":
+      return { action: "set_quest_points", details: { amount: details.value } };
     case "toggle_op":
       return { action: details.value ? "op" : "deop", details: {} };
     case "give_item":
       return { action: "give_item", details: { item: details.itemId, count: details.count } };
+    case "remove_item":
+      return { action: "remove_item", details: { item: details.itemId, count: details.count } };
+    case "clear_inventory":
+      return { action: "clear_inventory", details: {} };
+    case "heal":
+      return { action: "heal", details: {} };
+    case "feed":
+      return { action: "feed", details: {} };
     default:
       // kick, ban, unban, mute, unmute already match; set_playtime,
-      // set_kills, set_quest_points, set_clan pass through and the relay
-      // marks them failed with a clear "unsupported" message.
+      // set_kills, set_clan pass through and the relay marks them failed
+      // with a clear "unsupported" message — but the panel disables those
+      // controls, so they should never reach the relay from the UI.
       return { action, details };
   }
+}
+
+/** After queueing an admin action, watch its row in the background and
+ * toast the relay's verdict when it lands (done/failed + result text).
+ * Fire-and-forget: the caller returns after the insert so the UI unblocks
+ * immediately; the outcome toast arrives a few seconds later. Without
+ * this, an action that fails in the relay (e.g. player offline) would
+ * look silently queued forever. */
+async function pollAdminActionResult(
+  actionId: string,
+  action: AdminActionType,
+  targetName: string,
+): Promise<void> {
+  const sb = getSupabase();
+  if (!sb) return;
+  for (let i = 0; i < 30; i += 1) {
+    await new Promise((r) => setTimeout(r, 2000));
+    const { data: row } = await sb
+      .from("admin_actions")
+      .select("status, result")
+      .eq("id", actionId)
+      .maybeSingle();
+    if (!row) continue;
+    const result = String((row as { result?: unknown }).result ?? "").trim();
+    const snippet = result.length > 160 ? `${result.slice(0, 160)}…` : result;
+    if (row.status === "done") {
+      showToast(`✓ ${action} on ${targetName} applied${snippet ? `: ${snippet}` : ""}.`, "success");
+      return;
+    }
+    if (row.status === "failed") {
+      showToast(`✗ ${action} on ${targetName} failed: ${snippet || "relay reported failure."}`, "warn");
+      return;
+    }
+  }
+  showToast(`Still queued after 60s: ${action} on ${targetName} — check the VPS relay is running.`, "warn");
 }
 
 const DANGEROUS = ["stop", "restart", "reload", "kill", "op", "deop", "ban", "pardon", "whitelist", "save-off", "execute"];
@@ -367,22 +428,29 @@ export function DataProvider({ children }: { children: ReactNode }) {
         // LIVE: queue the action for the VPS relay; never apply directly.
         // Translate the panel's action names/details into the relay's
         // contract (vps/console-relay.py `action_to_command`) — the relay
-        // only understands balance_set/balance_give/balance_take/rank_set/
-        // op/deop/kick/ban/unban/mute/unmute/give_item. set_playtime,
-        // set_kills, set_quest_points and set_clan have no in-game command;
-        // they are passed through as-is and the relay marks them failed
-        // with a clear "unsupported" message.
+        // understands balance_set/balance_give/balance_take/rank_set/
+        // set_quest_points/op/deop/kick/ban/unban/mute/unmute/give_item/
+        // remove_item/clear_inventory/heal/feed. set_playtime, set_kills
+        // and set_clan have no in-game command; the panel disables those
+        // controls so they never reach the relay from the UI.
         const relay = toRelayAction(action, details);
-        const { error } = await sb.from("admin_actions").insert({
-          target_uuid: target.uuid,
-          target_name: target.name,
-          action: relay.action,
-          details: relay.details,
-          issued_by: user.id,
-          status: "queued",
-        });
-        if (error) throw new Error(error.message);
+        const { data: inserted, error } = await sb
+          .from("admin_actions")
+          .insert({
+            target_uuid: target.uuid,
+            target_name: target.name,
+            action: relay.action,
+            details: relay.details,
+            issued_by: user.id,
+            status: "queued",
+          })
+          .select("id")
+          .single();
+        if (error || !inserted) throw new Error(error?.message ?? "insert failed");
         showToast(`Queued: ${action} on ${target.name} — the VPS relay will apply it.`, "success");
+        // Watch the row in the background and toast the relay's verdict
+        // (done/failed) when it lands — see pollAdminActionResult.
+        void pollAdminActionResult((inserted as { id: string }).id, action, target.name);
         return;
       }
       // DEMO: apply locally so the panel reflects the change, and label it queued.
