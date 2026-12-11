@@ -2,6 +2,7 @@
 "use client";
 
 import { RequireAuth, OnlineDot } from "@/components/ui";
+import { ServerPowerControls } from "@/components/server-power";
 import { useData } from "@/lib/store";
 
 export default function ServerPage() {
@@ -69,6 +70,8 @@ export default function ServerPage() {
               </dl>
             </div>
           </div>
+
+          <ServerPowerControls />
 
           <div className="card">
             <h2>Plugins ({data.server.plugins.length})</h2>

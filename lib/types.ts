@@ -72,9 +72,24 @@ export interface PanelData {
   server: ServerInfo;
   players: Player[];
   social: SocialInfo;
+  /** Panel role per Minecraft UUID (from `profiles`, keyed by
+   * minecraft_uuid). Only the signed-in user's own row is visible to a
+   * normal player (RLS); admins/owner see all rows. Empty in demo mode
+   * except the demo owner's own entry. */
+  panelRoles: Record<string, Role>;
 }
 
-export type Role = "admin" | "player";
+export type Role = "owner" | "admin" | "player";
+
+/** Owners can do everything admins can, plus grant/revoke admin access. */
+export function isAdminRole(role: Role | null | undefined): boolean {
+  return role === "admin" || role === "owner";
+}
+
+/** Only the Owner (RockyXreal) can grant/revoke admin panel access. */
+export function isOwnerRole(role: Role | null | undefined): boolean {
+  return role === "owner";
+}
 
 export interface SessionUser {
   id: string;
@@ -105,6 +120,12 @@ export type AdminActionType =
   | "clear_inventory"
   | "heal"
   | "feed";
+
+/** Server power actions — NOT player actions and NOT console commands.
+ * They go through their own admin_action types that only the relay
+ * handles (systemctl), so the console's `stop`/`restart` blocklist is
+ * never bypassed by a typed command. */
+export type ServerActionType = "server_stop" | "server_restart" | "server_start";
 
 export const RANK_GROUPS = [
   "owner",

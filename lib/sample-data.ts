@@ -274,8 +274,11 @@ export const SAMPLE_DATA: PanelData = {
   ],
   social: {
     discord: { name: "CHYRX", id: "1580130903793991781", invite: "https://discord.gg/MjNAgXJQA" },
-    youtube: { handle: "@Chyrx01", url: "https://www.youtube.com/@Chyrx01", subscribers: 684, videos: 129 },
+    youtube: { handle: "@Chyrx01", url: "https://www.youtube.com/@Chyrx01", subscribers: 715, videos: 135 },
     instagram: { handle: "@chyrx_01", url: "https://instagram.com/chyrx_01" },
     kick: { handle: "chyrx", url: "https://kick.com/chyrx" },
   },
+  // Demo panel roles (RockyXreal is the Owner). Live roles come from the
+  // `profiles` table via lib/store.tsx; this is only the demo fallback.
+  panelRoles: {},
 };

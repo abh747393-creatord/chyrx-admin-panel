@@ -1,132 +1,122 @@
-// Dashboard: server status, key stats, recent activity, quick links.
+// Public landing page for https://chyrx-admin-panel.vercel.app.
+// No sign-in required to view it. The Dashboard lives at /dashboard
+// (protected); this page only links there. Server info is STATIC on
+// purpose — the live server_status row is readable by signed-in users
+// only under RLS, and we do NOT weaken RLS to make it public. Live
+// numbers (players online, TPS, economy) show after sign-in.
 "use client";
 
 import Link from "next/link";
-import { RequireAuth, OnlineDot } from "@/components/ui";
 import { useAuth } from "@/lib/auth";
-import { useData } from "@/lib/store";
-import { formatBalance } from "@/lib/types";
+import { SERVER_RULES } from "@/lib/rules";
 
-export default function DashboardPage() {
-  const { user } = useAuth();
-  const { data, loading } = useData();
-  const isAdmin = user?.role === "admin";
+const SOCIALS = [
+  { name: "Discord", handle: "CHYRX", url: "https://discord.gg/MjNAgXJQA", note: "Join the server" },
+  { name: "YouTube", handle: "@Chyrx01", url: "https://www.youtube.com/@Chyrx01", note: "715 subscribers · 135 videos" },
+  { name: "Instagram", handle: "@chyrx_01", url: "https://instagram.com/chyrx_01", note: "Follow" },
+  { name: "Kick", handle: "chyrx", url: "https://kick.com/chyrx", note: "Watch live" },
+];
 
+const FEATURES = [
+  { title: "Player management", text: "Ranks, balance, OP, kick, ban, mute and quest points — straight from the panel, executed live in-game." },
+  { title: "Inventory with item images", text: "See every player's inventory, armor and ender chest with real item icons — and remove items or clear an inventory when needed." },
+  { title: "Console with commands", text: "Send server commands from anywhere, with tab-completion suggestions and results in seconds." },
+  { title: "Economy", text: "Balances, richest players and shop prices at a glance." },
+  { title: "Live data", text: "TPS, players online, leaderboards and recent activity update automatically — no refresh needed." },
+  { title: "Leaderboards", text: "Top Money, Kills, Playtime, Quests and Clans — the same boards as the Island Lobby holograms." },
+];
+
+export default function LandingPage() {
+  const { user, loading } = useAuth();
   return (
-    <RequireAuth>
-      <div className="page-head">
-        <h1>Dashboard</h1>
-        <span className="muted small">
-          {user ? `Signed in as ${user.name} (${user.role})` : ""}
-        </span>
+    <div style={{ maxWidth: 960, margin: "0 auto", padding: "48px 20px 64px" }}>
+      <div style={{ textAlign: "center" }}>
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src="/logo.jpg" alt="Chyrx logo" style={{ width: 120, height: 120, borderRadius: 16 }} />
+        <h1 style={{ fontSize: 44, margin: "16px 0 4px", color: "#55FFFF" }}>CHYRX</h1>
+        <p style={{ fontSize: 20, margin: "0 0 8px" }}>Admin Panel</p>
+        <p className="muted" style={{ maxWidth: 560, margin: "0 auto 24px" }}>
+          Manage the Chyrx Minecraft server — players, inventory, console, economy and live data, from anywhere.
+        </p>
+        {!loading && (
+          <div style={{ display: "flex", gap: 12, justifyContent: "center", flexWrap: "wrap" }}>
+            {user ? (
+              <Link href="/dashboard" className="btn-primary" style={{ padding: "12px 24px", textDecoration: "none" }}>
+                Go to Dashboard →
+              </Link>
+            ) : (
+              <Link href="/login" className="btn-primary" style={{ padding: "12px 24px", textDecoration: "none" }}>
+                Sign in →
+              </Link>
+            )}
+            <a href="https://discord.gg/MjNAgXJQA" target="_blank" rel="noreferrer" className="btn-secondary" style={{ padding: "12px 24px" }}>
+              Join the Discord
+            </a>
+          </div>
+        )}
       </div>
 
-      {loading || !data ? (
-        <p className="muted">Loading server data…</p>
-      ) : (
-        <>
-          <div className="grid grid-2">
-            <div className="card">
-              <h2>Server Status</h2>
-              <p>
-                <OnlineDot online={data.server.online} /> <strong>{data.server.name}</strong> —{" "}
-                {data.server.version}
-              </p>
-              <dl className="kv">
-                <dt>MOTD</dt>
-                <dd>{data.server.motd}</dd>
-                <dt>Players</dt>
-                <dd>
-                  {data.server.playersOnline} / {data.server.maxPlayers} online
-                </dd>
-                <dt>TPS (1m / 5m / 15m)</dt>
-                <dd>{data.server.tps.map((t) => t.toFixed(1)).join(" / ")}</dd>
-                <dt>Uptime</dt>
-                <dd>{data.server.uptime}</dd>
-                <dt>Java</dt>
-                <dd>
-                  <code>{data.server.java}</code>
-                </dd>
-                <dt>Bedrock</dt>
-                <dd>
-                  <code>{data.server.bedrock}</code>
-                </dd>
-                <dt>Last sync</dt>
-                <dd>{data.server.lastSync ? new Date(data.server.lastSync).toLocaleString() : "—"}</dd>
-              </dl>
-            </div>
+      <div className="card mt">
+        <h2>Chyrx Minecraft Server</h2>
+        <dl className="kv">
+          <dt>Java</dt>
+          <dd><code>80.225.200.239:25565</code></dd>
+          <dt>Bedrock</dt>
+          <dd><code>80.225.200.239:19132</code></dd>
+          <dt>Version</dt>
+          <dd>Purpur 26.3 — Java + Bedrock crossplay</dd>
+          <dt>Spawn</dt>
+          <dd>Island Lobby — survival world, shop, quests, KitPvP arena, clans &amp; bounties</dd>
+        </dl>
+        <p className="small muted">Live player count and TPS are shown after sign-in.</p>
+      </div>
 
-            <div className="card">
-              <h2>At a Glance</h2>
-              <div className="grid grid-3">
-                <div>
-                  <div className="stat-num">{data.players.length}</div>
-                  <div className="stat-label">Total players</div>
-                </div>
-                <div>
-                  <div className="stat-num">{data.players.filter((p) => p.online).length}</div>
-                  <div className="stat-label">Online now</div>
-                </div>
-                <div>
-                  <div className="stat-num" style={{ fontSize: 22, paddingTop: 6 }}>
-                    {formatBalance(data.players.reduce((s, p) => s + p.balance, 0))}
-                  </div>
-                  <div className="stat-label">Total economy</div>
-                </div>
-              </div>
-              <p className="small muted mt">
-                Richest player:{" "}
-                {[...data.players].sort((a, b) => b.balance - a.balance)[0]?.name ?? "—"} · Most kills:{" "}
-                {[...data.players].sort((a, b) => b.kills - a.kills)[0]?.name ?? "—"}
-              </p>
-              <h3 className="mt">Quick links</h3>
-              <p>
-                {isAdmin && (
-                  <>
-                    <Link href="/players">All players</Link> · <Link href="/console">Console</Link> ·{" "}
-                  </>
-                )}
-                <Link href="/server">Server details</Link> · <Link href="/economy">Economy</Link> ·{" "}
-                <Link href="/social">Social media</Link>
-              </p>
-            </div>
+      <h2 className="mt" style={{ textAlign: "center" }}>What the panel does</h2>
+      <div className="grid grid-2">
+        {FEATURES.map((f) => (
+          <div key={f.title} className="card">
+            <h3 style={{ marginTop: 0 }}>{f.title}</h3>
+            <p className="muted">{f.text}</p>
           </div>
+        ))}
+      </div>
 
-          <div className="card">
-            <h2>Recent Activity</h2>
-            <p className="small muted">
-              From the audit log when live; sample activity shown in demo mode.
-            </p>
-            <table>
-              <thead>
-                <tr>
-                  <th>Player</th>
-                  <th>Last seen</th>
-                  <th>Kills</th>
-                  <th>Balance</th>
-                  <th>Status</th>
-                </tr>
-              </thead>
-              <tbody>
-                {[...data.players]
-                  .sort((a, b) => new Date(b.lastSeen).getTime() - new Date(a.lastSeen).getTime())
-                  .slice(0, 5)
-                  .map((p) => (
-                    <tr key={p.uuid} onClick={() => (window.location.href = `/players/${p.uuid}`)}>
-                      <td>{p.name}</td>
-                      <td>{new Date(p.lastSeen).toLocaleString()}</td>
-                      <td>{p.kills}</td>
-                      <td>{formatBalance(p.balance)}</td>
-                      <td>
-                        <OnlineDot online={p.online} />
-                      </td>
-                    </tr>
-                  ))}
-              </tbody>
-            </table>
+      <h2 className="mt" style={{ textAlign: "center" }}>Server Rules</h2>
+      <div className="card">
+        <p className="muted" style={{ marginTop: 0 }}>
+          Play fair, be kind, and keep Chyrx fun for everyone. Breaking the rules can lead to a mute, kick or ban.
+        </p>
+        <ol style={{ margin: 0, paddingLeft: 22, lineHeight: 1.9 }}>
+          {SERVER_RULES.map((r) => (
+            <li key={r.title} style={{ marginBottom: 6 }}>
+              <strong style={{ color: "#55FFFF" }}>{r.title}</strong> — {r.text}
+            </li>
+          ))}
+        </ol>
+        <p className="small" style={{ marginBottom: 0 }}>
+          <Link href="/rules">View the rules in the panel →</Link>
+          {" · "}
+          You can also type <code>/rules</code> in-game.
+        </p>
+      </div>
+
+      <h2 className="mt" style={{ textAlign: "center" }}>Find Chyrx</h2>
+      <div className="grid grid-2">
+        {SOCIALS.map((s) => (
+          <div key={s.name} className="card">
+            <h3 style={{ marginTop: 0 }}>{s.name}</h3>
+            <p><strong>{s.handle}</strong></p>
+            <p className="small muted">{s.note}</p>
+            <a href={s.url} target="_blank" rel="noreferrer">
+              {s.name === "Discord" ? "Join →" : "Visit →"}
+            </a>
           </div>
-        </>
-      )}
-    </RequireAuth>
+        ))}
+      </div>
+
+      <p className="small muted center mt">
+        Chyrx Admin Panel — sign in with your Minecraft username to manage the server.
+      </p>
+    </div>
   );
 }

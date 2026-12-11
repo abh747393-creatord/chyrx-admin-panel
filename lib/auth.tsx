@@ -53,8 +53,8 @@ export function validateMinecraftUsername(username: string): string | null {
 export const DEMO_ADMIN: SessionUser = {
   id: "demo-admin",
   email: "rocky@chyrx.demo",
-  name: "Rocky (Demo Admin)",
-  role: "admin",
+  name: "Rocky (Demo Owner)",
+  role: "owner",
   minecraftUuid: SAMPLE_DATA.players[0].uuid, // RockyXreal
 };
 
@@ -104,8 +104,9 @@ async function loadProfile(
     .eq("id", sessionUser.id)
     .maybeSingle();
   if (profile) {
+    const role: Role = profile.role === "owner" ? "owner" : profile.role === "admin" ? "admin" : "player";
     return {
-      role: profile.role === "admin" ? "admin" : "player",
+      role,
       minecraftUuid: profile.minecraft_uuid ?? null,
       name: profile.minecraft_name ?? displayNameFromEmail(sessionUser.email ?? "") ?? "User",
     };
@@ -140,7 +141,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           const raw = localStorage.getItem(STORAGE_KEY);
           if (raw) {
             const parsed = JSON.parse(raw) as SessionUser;
-            if (parsed && (parsed.role === "admin" || parsed.role === "player")) {
+            if (parsed && (parsed.role === "owner" || parsed.role === "admin" || parsed.role === "player")) {
               if (!cancelled) setUser(parsed);
             }
           }
@@ -179,7 +180,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [demoMode]);
 
   const loginDemo = useCallback((role: Role) => {
-    const u = role === "admin" ? DEMO_ADMIN : DEMO_PLAYER;
+    const u = role === "player" ? DEMO_PLAYER : DEMO_ADMIN;
     localStorage.setItem(STORAGE_KEY, JSON.stringify(u));
     setUser(u);
   }, []);

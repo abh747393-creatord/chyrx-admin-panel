@@ -9,6 +9,7 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
 import { useAuth } from "@/lib/auth";
 import { isSupabaseConfigured } from "@/lib/supabase";
 
@@ -26,7 +27,7 @@ export default function LoginPage() {
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    if (!loading && user) router.replace("/");
+    if (!loading && user) router.replace("/dashboard");
   }, [user, loading, router]);
 
   if (loading) return <p className="muted center mt">Loading…</p>;
@@ -52,7 +53,7 @@ export default function LoginPage() {
       const err = await loginSupabase(username, password);
       setBusy(false);
       if (err) setError(err);
-      else router.replace("/");
+      else router.replace("/dashboard");
       return;
     }
     const { error: err, needsConfirmation } = await signupSupabase(username, password);
@@ -70,7 +71,7 @@ export default function LoginPage() {
       setMode("signin");
       return;
     }
-    router.replace("/");
+    router.replace("/dashboard");
   }
 
   return (
@@ -88,14 +89,14 @@ export default function LoginPage() {
               authentication. Set <code>NEXT_PUBLIC_SUPABASE_URL</code> and{" "}
               <code>NEXT_PUBLIC_SUPABASE_ANON_KEY</code> to enable real login.
             </div>
-            <button className="btn-primary" style={{ width: "100%", marginBottom: 10 }} onClick={() => { loginDemo("admin"); router.replace("/"); }}>
-              Login as Admin (Demo — Rocky)
+            <button className="btn-primary" style={{ width: "100%", marginBottom: 10 }} onClick={() => { loginDemo("admin"); router.replace("/dashboard"); }}>
+              Login as Owner (Demo — Rocky)
             </button>
-            <button style={{ width: "100%" }} onClick={() => { loginDemo("player"); router.replace("/"); }}>
+            <button style={{ width: "100%" }} onClick={() => { loginDemo("player"); router.replace("/dashboard"); }}>
               Login as Player (Demo)
             </button>
             <p className="small muted center mt">
-              Demo admin sees everything. Demo player sees only their own profile, the dashboard, server details and
+              Demo owner sees everything, including role controls. Demo player sees only their own profile, the dashboard, server details and
               social pages — no players list, no console, no edit controls.
             </p>
           </>
@@ -179,6 +180,9 @@ export default function LoginPage() {
           </>
         )}
       </div>
+      <p className="small muted center">
+        <Link href="/" style={{ color: "inherit" }}>← Back to home</Link>
+      </p>
       <p className="small muted center">
         Live status: {isSupabaseConfigured ? "Supabase configured" : "Supabase NOT configured — demo mode"}
       </p>

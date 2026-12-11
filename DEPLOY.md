@@ -68,19 +68,27 @@ vercel --prod     # redeploy with env vars
    - **Recommended — sign up in the panel:** open the Vercel URL → **Create
      account** → Minecraft username (e.g. `RockyXreal`) + password. This
      creates the Auth user and a `profiles` row with `role = 'player'`.
-     Then promote it to admin in the SQL editor:
+     Then promote RockyXreal to **owner** in the SQL editor (the Owner is
+     the only one who can grant admin access — see below):
      ```sql
      update public.profiles
-     set role = 'admin', minecraft_uuid = '<rockyxreal-minecraft-uuid>'
+     set role = 'owner', minecraft_uuid = '<rockyxreal-minecraft-uuid>'
      where minecraft_name = 'RockyXreal';
      ```
      (RockyXreal's in-game UUID is `bf9ea884-30cf-3777-8794-2573a5aea18a`.)
+   - **Granting admin access (Owner only):** once RockyXreal is the Owner,
+     he promotes other players from the panel itself — open a player's
+     detail page → **Panel Access** → **Make Admin** (or **Remove Admin**).
+     The person must have signed up on the panel first. No SQL is needed
+     after the Owner exists. Admins cannot promote anyone: the
+     `profiles_role_guard` trigger + RLS enforce owner-only role changes,
+     and the Owner's own role can never be changed through the panel.
    - **Or create in the Supabase dashboard:** Authentication → Users → **Add
      user** → email `rockyxreal@chyrx.local` + password, then in the SQL
      editor run:
      ```sql
      insert into public.profiles (id, minecraft_uuid, minecraft_name, role)
-     values ('<user-uuid>', '<rockyxreal-minecraft-uuid>', 'RockyXreal', 'admin');
+     values ('<user-uuid>', '<rockyxreal-minecraft-uuid>', 'RockyXreal', 'owner');
      ```
    - For normal players: they **sign up in the panel** with their Minecraft
      username — the `profiles` row is created automatically as `player`.

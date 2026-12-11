@@ -8,13 +8,33 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { getSupabase, isSupabaseConfigured } from "./supabase";
 import { useAuth } from "./auth";
 import { SAMPLE_DATA } from "./sample-data";
-import type { AdminActionType, PanelData, Player, SessionUser } from "./types";
+import type { AdminActionType, PanelData, Player, Role, ServerActionType, SessionUser } from "./types";
+import { isOwnerRole } from "./types";
 import { showToast } from "./toast";
 
 const OVERRIDES_KEY = "chyrx-demo-overrides";
 const CONSOLE_HISTORY_KEY = "chyrx-console-history";
+const DEMO_ROLES_KEY = "chyrx-demo-roles";
+
+/** Demo-mode panel-role overrides (owner-only, localStorage) — the demo
+ * has no real profiles table, so role changes are kept local and clearly
+ * labelled as demo. The demo Owner themself can never be changed. */
+function loadDemoRoles(): Record<string, Role> {
+  try {
+    return JSON.parse(localStorage.getItem(DEMO_ROLES_KEY) ?? "{}") as Record<string, Role>;
+  } catch {
+    return {};
+  }
+}
+
+function saveDemoRoles(r: Record<string, Role>) {
+  localStorage.setItem(DEMO_ROLES_KEY, JSON.stringify(r));
+}
 
 export interface ConsoleEntry {
+  /** Supabase console_commands row id (live mode) — lets Realtime update
+   * this entry in place when the relay finishes the command. */
+  id?: string;
   command: string;
   output: string;
   at: string;
@@ -32,6 +52,14 @@ interface StoreCtx {
     details: Record<string, unknown>,
   ) => Promise<void>;
   sendConsoleCommand: (user: SessionUser, command: string) => Promise<ConsoleEntry>;
+  /** Owner-only: grant/revoke admin panel access for an existing panel
+   * user (updates their `profiles.role`). The target must have a panel
+   * account first. Enforced server-side by RLS + the role-guard trigger. */
+  setPanelRole: (user: SessionUser, target: Player, role: "admin" | "player") => Promise<void>;
+  /** Admin-only: server power (Stop / Restart / Start). Queues a
+   * server_* admin_action for the relay (systemctl) — never a typed
+   * console command, so the `stop`/`restart` blocklist is not bypassed. */
+  submitServerAction: (user: SessionUser, action: ServerActionType) => Promise<void>;
   consoleHistory: ConsoleEntry[];
 }
 
@@ -278,7 +306,7 @@ function toRelayAction(
  * look silently queued forever. */
 async function pollAdminActionResult(
   actionId: string,
-  action: AdminActionType,
+  action: string,
   targetName: string,
 ): Promise<void> {
   const sb = getSupabase();
@@ -346,29 +374,44 @@ export function DataProvider({ children }: { children: ReactNode }) {
   // produces a 403 and a confusing toast on the login page.
   const { user } = useAuth();
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  const load = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
       if (isSupabaseConfigured) {
         // Not signed in yet (e.g. on the login page): show an empty,
         // honest state and do NOT query Supabase — no error, no toast.
         // load() re-runs when `user` changes, so login triggers the fetch.
         if (!user) {
-          setData({ server: OFFLINE_SERVER, players: [], social: SAMPLE_DATA.social });
-          setLoading(false);
+          setData({ server: OFFLINE_SERVER, players: [], social: SAMPLE_DATA.social, panelRoles: {} });
+          if (!silent) setLoading(false);
           return;
         }
         const sb = getSupabase();
         if (sb) {
-          const [playersRes, serverRes] = await Promise.all([
+          const [playersRes, serverRes, profilesRes] = await Promise.all([
             sb.from("players").select("*").order("name"),
             sb.from("server_status").select("*").eq("id", 1).maybeSingle(),
+            // Panel roles (owner/admin/player) per Minecraft UUID. RLS
+            // lets the owner/admin read all rows; a normal player reads
+            // only their own. A failure here must NOT break the players
+            // load — roles just show as unknown.
+            sb.from("profiles").select("minecraft_uuid, role"),
           ]);
           if (!playersRes.error && playersRes.data) {
             const players = (playersRes.data as Record<string, unknown>[]).map(mapPlayerRow);
             const s = serverRes.data as Record<string, unknown> | null;
-            setData({ server: mapServerRow(s, players), players, social: SAMPLE_DATA.social });
-            setLoading(false);
+            const panelRoles: Record<string, Role> = {};
+            if (!profilesRes.error && Array.isArray(profilesRes.data)) {
+              for (const r of profilesRes.data as Record<string, unknown>[]) {
+                const uuid = String(r.minecraft_uuid ?? "");
+                const role = String(r.role ?? "");
+                if (uuid && (role === "owner" || role === "admin" || role === "player")) {
+                  panelRoles[uuid] = role;
+                }
+              }
+            }
+            setData({ server: mapServerRow(s, players), players, social: SAMPLE_DATA.social, panelRoles });
+            if (!silent) setLoading(false);
             return;
           }
           // LIVE mode but the players query failed (e.g. RLS misconfigured,
@@ -376,10 +419,10 @@ export function DataProvider({ children }: { children: ReactNode }) {
           // sample players shown under a "Live (Supabase)" banner would be
           // mistaken for real players. Show an honest empty state instead.
           console.warn("Supabase players query failed:", playersRes.error?.message);
-          showToast("Could not load live player data from Supabase — showing an empty list, not demo data.", "warn");
+          if (!silent) showToast("Could not load live player data from Supabase — showing an empty list, not demo data.", "warn");
           const s = serverRes.data as Record<string, unknown> | null;
-          setData({ server: mapServerRow(s, []), players: [], social: SAMPLE_DATA.social });
-          setLoading(false);
+          setData({ server: mapServerRow(s, []), players: [], social: SAMPLE_DATA.social, panelRoles: {} });
+          if (!silent) setLoading(false);
           return;
         }
       }
@@ -393,9 +436,20 @@ export function DataProvider({ children }: { children: ReactNode }) {
       }
       const overrides = loadOverrides();
       const players = demo.players.map((p) => (overrides[p.uuid] ? { ...p, ...overrides[p.uuid] } : p));
-      setData({ ...demo, players });
+      // Demo roles: RockyXreal is the demo Owner; any demo role change
+      // (owner-only, localStorage) overrides it — the owner themself can
+      // never be changed through the UI.
+      const demoRoles = loadDemoRoles();
+      const demoOwner = players.find((p) => p.name === "RockyXreal");
+      const panelRoles: Record<string, Role> = {
+        ...demoRoles,
+        ...(demoOwner ? { [demoOwner.uuid]: "owner" as Role } : {}),
+      };
+      setData({ ...demo, players, panelRoles });
     } finally {
-      setLoading(false);
+      // Silent (Realtime-triggered) refetches must never flash the page's
+      // loading state — they only refresh data that is already on screen.
+      if (!silent) setLoading(false);
     }
   }, [user]);
 
@@ -409,9 +463,19 @@ export function DataProvider({ children }: { children: ReactNode }) {
     }
   }, [load]);
 
+  // Push one console-history entry (used by the Realtime handler below
+  // and by sendConsoleCommand). An entry carrying a Supabase row id
+  // (live console command) replaces its earlier version in place — so a
+  // "queued" entry becomes "done" instead of leaving a stale duplicate
+  // in the list. Entries without an id (demo/blocked) are prepended.
   const pushHistory = useCallback((entry: ConsoleEntry) => {
     setConsoleHistory((prev) => {
-      const next = [entry, ...prev].slice(0, 30);
+      let next: ConsoleEntry[];
+      if (entry.id && prev.some((e) => e.id === entry.id)) {
+        next = prev.map((e) => (e.id === entry.id ? entry : e));
+      } else {
+        next = [entry, ...prev].slice(0, 30);
+      }
       try {
         localStorage.setItem(CONSOLE_HISTORY_KEY, JSON.stringify(next));
       } catch {
@@ -420,6 +484,62 @@ export function DataProvider({ children }: { children: ReactNode }) {
       return next;
     });
   }, []);
+
+  // Supabase Realtime: every table the panel reads is subscribed, so the
+  // UI updates the moment the VPS sync / relay / panel writes new data —
+  // no manual refresh. Tables must be in the `supabase_realtime`
+  // publication (see supabase/schema.sql — run it on the live DB); until
+  // then the channel simply receives no events and nothing breaks: the
+  // initial fetch, the 1-minute sync and the Refresh button still work,
+  // and a failed/disconnected channel only logs a warning.
+  const realtimeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    if (!isSupabaseConfigured || !user) return;
+    const sb = getSupabase();
+    if (!sb) return;
+    const scheduleRefresh = () => {
+      if (realtimeTimer.current) clearTimeout(realtimeTimer.current);
+      // Debounce: one sync writes several rows at once (8 players +
+      // server_status) — coalesce them into a single silent refetch.
+      realtimeTimer.current = setTimeout(() => void load(true), 500);
+    };
+    const channel = sb
+      .channel("chyrx-live")
+      .on("postgres_changes", { event: "*", schema: "public", table: "players" }, scheduleRefresh)
+      .on("postgres_changes", { event: "*", schema: "public", table: "server_status" }, scheduleRefresh)
+      .on("postgres_changes", { event: "*", schema: "public", table: "admin_actions" }, scheduleRefresh)
+      .on("postgres_changes", { event: "*", schema: "public", table: "audit_log" }, scheduleRefresh)
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "console_commands" },
+        (payload: { new?: Record<string, unknown> }) => {
+          // A console command finishing is shown instantly: update the
+          // matching history entry in place (by row id) instead of
+          // waiting for the send poll to notice it.
+          const row = payload.new ?? {};
+          const status = String(row.status ?? "");
+          if ((status === "done" || status === "failed") && row.id) {
+            pushHistory({
+              id: String(row.id),
+              command: String(row.command ?? ""),
+              output: String(row.output ?? "(no output)"),
+              at: String(row.completed_at ?? row.created_at ?? new Date().toISOString()),
+              status: status === "done" ? "done" : "blocked",
+            });
+          }
+          scheduleRefresh();
+        },
+      )
+      .subscribe((status) => {
+        if (status !== "SUBSCRIBED") {
+          console.warn("Supabase Realtime channel status:", status, "— live push off, fetch + Refresh still work.");
+        }
+      });
+    return () => {
+      if (realtimeTimer.current) clearTimeout(realtimeTimer.current);
+      void sb.removeChannel(channel);
+    };
+  }, [user, load, pushHistory]);
 
   const submitAdminAction = useCallback(
     async (user: SessionUser, target: Player, action: AdminActionType, details: Record<string, unknown>) => {
@@ -467,7 +587,10 @@ export function DataProvider({ children }: { children: ReactNode }) {
 
   const sendConsoleCommand = useCallback(
     async (user: SessionUser, command: string): Promise<ConsoleEntry> => {
-      const trimmed = command.trim();
+      // Strip a leading "/" (Minecraft-style) before the dangerous check
+      // AND before sending: "/ban" must not bypass the block, and the
+      // server console takes commands without a slash.
+      const trimmed = command.trim().replace(/^\//, "");
       const head = trimmed.split(/\s+/)[0]?.toLowerCase() ?? "";
       if (DANGEROUS.includes(head)) {
         const entry: ConsoleEntry = {
@@ -492,19 +615,22 @@ export function DataProvider({ children }: { children: ReactNode }) {
           pushHistory(entry);
           return entry;
         }
-        const queued: ConsoleEntry = { command: trimmed, output: "Queued — waiting for the VPS relay…", at: new Date().toISOString(), status: "queued" };
+        const queued: ConsoleEntry = { id: (inserted as { id: string }).id, command: trimmed, output: "Queued — waiting for the VPS relay…", at: new Date().toISOString(), status: "queued" };
         pushHistory(queued);
-        // Poll up to ~60s for the relay's output.
-        for (let i = 0; i < 30; i += 1) {
-          await new Promise((r) => setTimeout(r, 2000));
+        // Poll every 1s (up to ~60s) for the relay's output. The Realtime
+        // subscription usually updates the entry first (the moment the
+        // relay writes it); this poll is the fallback when Realtime is
+        // unavailable. pushHistory replaces by id, so no duplicates.
+        for (let i = 0; i < 60; i += 1) {
+          await new Promise((r) => setTimeout(r, 1000));
           const { data: row } = await sb.from("console_commands").select("status, output").eq("id", (inserted as { id: string }).id).maybeSingle();
           if (row && row.status === "done") {
-            const done: ConsoleEntry = { command: trimmed, output: String(row.output ?? "(no output)"), at: new Date().toISOString(), status: "done" };
+            const done: ConsoleEntry = { id: (inserted as { id: string }).id, command: trimmed, output: String(row.output ?? "(no output)"), at: new Date().toISOString(), status: "done" };
             pushHistory(done);
             return done;
           }
           if (row && row.status === "failed") {
-            const failed: ConsoleEntry = { command: trimmed, output: String(row.output ?? "Relay reported failure."), at: new Date().toISOString(), status: "blocked" };
+            const failed: ConsoleEntry = { id: (inserted as { id: string }).id, command: trimmed, output: String(row.output ?? "Relay reported failure."), at: new Date().toISOString(), status: "blocked" };
             pushHistory(failed);
             return failed;
           }
@@ -526,9 +652,80 @@ export function DataProvider({ children }: { children: ReactNode }) {
     [pushHistory],
   );
 
+  const setPanelRole = useCallback(
+    async (user: SessionUser, target: Player, role: "admin" | "player") => {
+      // Owner-only — the UI hides this from everyone else, and RLS + the
+      // profiles_role_guard trigger enforce it server-side (a normal admin
+      // gets 0 rows back / a trigger error, never a silent promotion).
+      if (!isOwnerRole(user.role)) {
+        showToast("Only the Owner can change panel roles.", "warn");
+        return;
+      }
+      const sb = getSupabase();
+      if (!sb) {
+        // Demo mode: apply locally only (localStorage override), clearly
+        // labelled as demo — nothing is written to a real profiles table.
+        const demoRoles = loadDemoRoles();
+        demoRoles[target.uuid] = role;
+        saveDemoRoles(demoRoles);
+        showToast(`Demo: ${target.name} is now ${role === "admin" ? "an admin" : "a normal player"} (local only, not saved).`, "success");
+        await load();
+        return;
+      }
+      const { data: updated, error } = await sb
+        .from("profiles")
+        .update({ role })
+        .eq("minecraft_uuid", target.uuid)
+        .select("id");
+      if (error) {
+        showToast(`Could not change role: ${error.message}`, "warn");
+        return;
+      }
+      if (!updated || updated.length === 0) {
+        showToast(`${target.name} has no panel account yet — ask them to sign up first, then promote them here.`, "warn");
+        return;
+      }
+      showToast(`${target.name} is now ${role === "admin" ? "an admin" : "a normal player"}.`, "success");
+      await load();
+    },
+    [load],
+  );
+
+  const submitServerAction = useCallback(
+    async (user: SessionUser, action: ServerActionType) => {
+      // Server power is a deliberate, separate path: a server_* row for
+      // the relay (systemctl), never a typed console command — the
+      // console's `stop`/`restart` blocklist stays intact.
+      const sb = getSupabase();
+      if (!sb) {
+        showToast("Demo mode — server power controls do nothing here.", "warn");
+        return;
+      }
+      const label = action.replace("server_", "");
+      const { data: inserted, error } = await sb
+        .from("admin_actions")
+        .insert({
+          // admin_actions.target_uuid is NOT NULL; server actions use
+          // the sentinel target "server" (no player involved).
+          target_uuid: "server",
+          target_name: "server",
+          action,
+          details: {},
+          issued_by: user.id,
+          status: "queued",
+        })
+        .select("id")
+        .single();
+      if (error || !inserted) throw new Error(error?.message ?? "insert failed");
+      showToast(`Queued: server ${label} — the VPS relay will apply it.`, "success");
+      void pollAdminActionResult((inserted as { id: string }).id, action, "server");
+    },
+    [],
+  );
+
   const value = useMemo<StoreCtx>(
-    () => ({ data, loading, refresh: load, submitAdminAction, sendConsoleCommand, consoleHistory }),
-    [data, loading, load, submitAdminAction, sendConsoleCommand, consoleHistory],
+    () => ({ data, loading, refresh: load, submitAdminAction, sendConsoleCommand, setPanelRole, submitServerAction, consoleHistory }),
+    [data, loading, load, submitAdminAction, sendConsoleCommand, setPanelRole, submitServerAction, consoleHistory],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

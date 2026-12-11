@@ -26,6 +26,7 @@ adds that path as a fallback).
 import sys
 sys.path.insert(0, "/home/ubuntu/.local/lib/python3.10/site-packages")
 
+import fcntl
 import glob
 import gzip
 import json
@@ -52,6 +53,10 @@ except ImportError:
 MC = Path("/opt/minecraft")
 ADMIN_DIR = MC / "admin-panel"
 SNAPSHOT_PATH = ADMIN_DIR / "snapshot.json"
+# Lock file so a slow run can never overlap the next cron run (the sync
+# runs every minute). Held for the whole process; a second invocation
+# sees the lock and exits quietly instead of stacking up.
+LOCK_PATH = Path("/tmp/chyrx-admin-panel-sync.lock")
 
 SUPABASE_URL = os.environ.get("SUPABASE_URL", "").rstrip("/")
 SUPABASE_KEY = os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "")
@@ -419,35 +424,52 @@ def build_snapshot():
     except Exception as exc:  # noqa: BLE001
         log(f"usercache read failed: {exc}")
 
-    # ---- live console: online players + TPS
+    # ---- is the server actually running? `systemctl is-active` is the
+    # ground truth. When the service is stopped (panel Stop button, crash,
+    # maintenance) the console queries below return nothing — they do NOT
+    # raise (console_send ignores a missing screen session) — so without
+    # this check the snapshot would wrongly report online=true with TPS
+    # 20/20/20 and 0 players. A stopped server is a normal offline state,
+    # not an error: mark it, report TPS 0, and skip the queries (saves
+    # ~5s of sleeps per run while down).
+    server_up = False
+    try:
+        server_up = subprocess.run(
+            ["systemctl", "is-active", "--quiet", "minecraft"],
+            capture_output=True).returncode == 0
+    except Exception as exc:  # noqa: BLE001
+        log(f"server status check failed: {exc}")
+
+    # ---- live console: online players + TPS (only when the server is up)
     online_names = []
     players_online = 0
-    tps = [20.0, 20.0, 20.0]
-    try:
-        lines = console_query("list")
-        for line in lines:
-            msg = strip_log_prefix(line)
-            m = re.search(r"There are (\d+) out of maximum (\d+) players online",
-                          msg)
-            if m:
-                players_online = int(m.group(1))
-        # names line(s) after the count are rank-grouped
-        # ("Admins: OWNERRockyXreal") or a plain vanilla list
-        if players_online > 0:
-            online_names = parse_list_names(lines, names.values())
-    except Exception as exc:  # noqa: BLE001
-        log(f"`list` query failed: {exc}")
-    try:
-        lines = console_query("tps")
-        for line in lines:
-            msg = strip_log_prefix(line)
-            m = re.search(
-                r"TPS from last 1m, 5m, 15m:\s*([\d.]+),\s*([\d.]+),\s*([\d.]+)",
-                msg)
-            if m:
-                tps = [float(m.group(i)) for i in (1, 2, 3)]
-    except Exception as exc:  # noqa: BLE001
-        log(f"`tps` query failed: {exc}")
+    tps = [20.0, 20.0, 20.0] if server_up else [0.0, 0.0, 0.0]
+    if server_up:
+        try:
+            lines = console_query("list")
+            for line in lines:
+                msg = strip_log_prefix(line)
+                m = re.search(r"There are (\d+) out of maximum (\d+) players online",
+                              msg)
+                if m:
+                    players_online = int(m.group(1))
+            # names line(s) after the count are rank-grouped
+            # ("Admins: OWNERRockyXreal") or a plain vanilla list
+            if players_online > 0:
+                online_names = parse_list_names(lines, names.values())
+        except Exception as exc:  # noqa: BLE001
+            log(f"`list` query failed: {exc}")
+        try:
+            lines = console_query("tps")
+            for line in lines:
+                msg = strip_log_prefix(line)
+                m = re.search(
+                    r"TPS from last 1m, 5m, 15m:\s*([\d.]+),\s*([\d.]+),\s*([\d.]+)",
+                    msg)
+                if m:
+                    tps = [float(m.group(i)) for i in (1, 2, 3)]
+        except Exception as exc:  # noqa: BLE001
+            log(f"`tps` query failed: {exc}")
 
     online_set = {n.lower() for n in online_names}
 
@@ -631,6 +653,10 @@ def build_snapshot():
             uptime = fmt_uptime(start_ts)
     except Exception as exc:  # noqa: BLE001
         log(f"uptime read failed: {exc}")
+    if not server_up:
+        # No ActiveEnterTimestamp while stopped — show a blank uptime,
+        # not a stale "?" or the last run's value.
+        uptime = ""
 
     version = "Purpur 26.3"
     try:
@@ -680,7 +706,7 @@ def build_snapshot():
             "version": version,
             "java": "80.225.200.239:25565",
             "bedrock": "80.225.200.239:19132",
-            "online": True,
+            "online": server_up,
             "tps": tps,
             "playersOnline": players_online,
             "maxPlayers": 100,
@@ -754,8 +780,29 @@ def push_to_supabase(snapshot):
     log(f"Supabase server_status upsert: HTTP {status}")
 
 
+def acquire_lock():
+    """Non-blocking exclusive lock for this run. Returns the open fd to
+    hold until process exit, None when another sync is still running, or
+    -1 when the lock file itself is unavailable (proceed without a lock)."""
+    try:
+        fd = os.open(LOCK_PATH, os.O_RDWR | os.O_CREAT, 0o644)
+    except OSError as exc:
+        log(f"lock file unavailable ({exc}) — proceeding without lock")
+        return -1
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        os.close(fd)
+        return None
+    return fd
+
+
 def main():
     ADMIN_DIR.mkdir(parents=True, exist_ok=True)
+    lock_fd = acquire_lock()
+    if lock_fd is None:
+        log("Previous sync still running — skipping this run (lock held).")
+        return
     snapshot = build_snapshot()
     SNAPSHOT_PATH.write_text(json.dumps(snapshot, indent=2))
     log(f"Snapshot written: {SNAPSHOT_PATH} "

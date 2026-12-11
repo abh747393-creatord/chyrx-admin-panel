@@ -46,15 +46,23 @@ input, select {
 }
 input:focus, select:focus { outline: 2px solid var(--aqua); outline-offset: 0; border-color: var(--aqua); }
 
+/* Button system — every clickable control in the panel uses one of these,
+ * so no button ever looks like a plain browser default. Base = secondary
+ * (dark, subtle border); .btn-primary = aqua accent with dark text;
+ * .btn-danger = red outline; .btn-danger-solid = filled red (destructive
+ * modal confirms); .btn-secondary = the same secondary look for <a>
+ * elements that act as buttons (landing page). */
 button {
   cursor: pointer;
   border: 1px solid var(--border);
   background: var(--card-2);
   border-radius: 8px;
   padding: 9px 16px;
+  transition: background 0.12s ease, border-color 0.12s ease, transform 0.12s ease, box-shadow 0.12s ease;
 }
-button:hover { border-color: var(--aqua); }
-button:disabled { opacity: 0.5; cursor: not-allowed; }
+button:hover:not(:disabled) { border-color: var(--aqua); background: #1b2637; transform: translateY(-1px); }
+button:focus-visible { outline: 2px solid var(--aqua); outline-offset: 2px; }
+button:disabled { opacity: 0.45; cursor: not-allowed; transform: none; }
 
 .btn-primary {
   background: var(--aqua);
@@ -62,9 +70,47 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
   border-color: var(--aqua);
   font-weight: 700;
 }
-.btn-primary:hover { background: #7fffff; border-color: #7fffff; }
+.btn-primary:hover:not(:disabled) { background: #7fffff; border-color: #7fffff; box-shadow: 0 4px 16px rgba(85, 255, 255, 0.25); }
 .btn-danger { background: rgba(255, 85, 85, 0.15); border-color: var(--red); color: var(--red); }
-.btn-danger:hover { background: rgba(255, 85, 85, 0.28); }
+.btn-danger:hover:not(:disabled) { background: rgba(255, 85, 85, 0.28); border-color: var(--red); }
+.btn-danger-solid { background: var(--red); border-color: var(--red); color: #fff; font-weight: 700; }
+.btn-danger-solid:hover:not(:disabled) { background: #ff7070; border-color: #ff7070; box-shadow: 0 4px 16px rgba(255, 85, 85, 0.3); }
+.btn-secondary {
+  display: inline-block;
+  cursor: pointer;
+  border: 1px solid var(--border);
+  background: var(--card-2);
+  color: var(--text);
+  border-radius: 8px;
+  padding: 9px 16px;
+  text-decoration: none;
+  transition: background 0.12s ease, border-color 0.12s ease, transform 0.12s ease;
+}
+.btn-secondary:hover { border-color: var(--aqua); background: #1b2637; transform: translateY(-1px); text-decoration: none; }
+
+/* Confirmation modal — replaces the browser's native window.confirm()
+ * everywhere. Dark card, aqua accent, centred over a dimmed backdrop. */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.65);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  z-index: 100;
+}
+.modal-card {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 20px 22px;
+  max-width: 440px;
+  width: 100%;
+  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.6);
+}
+.modal-card h3 { margin: 0 0 8px; }
+.modal-actions { display: flex; gap: 10px; justify-content: flex-end; margin-top: 18px; }
 
 .layout { display: flex; min-height: 100vh; }
 .sidebar {
@@ -197,8 +243,10 @@ tbody tr { cursor: pointer; }
   line-height: 1;
   cursor: pointer;
   z-index: 1;
+  transition: background 0.12s ease, color 0.12s ease, transform 0.12s ease;
 }
-.inv-slot .inv-remove:hover { background: #dc2626; color: #fff; }
+.inv-slot .inv-remove:hover { background: #dc2626; color: #fff; transform: scale(1.15); }
+.inv-slot .inv-remove:focus-visible { outline: 2px solid var(--aqua); outline-offset: 1px; }
 .inv-slot .inv-ench { font-size: 8px; color: #c084fc; text-align: center; line-height: 1.1; }
 .inv-slot .inv-icon { width: 30px; height: 30px; image-rendering: pixelated; flex: none; }
 .inv-slot.empty { opacity: 0.45; }
@@ -222,6 +270,36 @@ tbody tr { cursor: pointer; }
 .terminal .err { color: var(--red); }
 .console-input-row { display: flex; gap: 8px; margin-top: 12px; }
 .console-input-row input { flex: 1; font-family: ui-monospace, Menlo, Consolas, monospace; }
+
+/* Console autocomplete dropdown (Minecraft-style tab-completion). */
+.suggest-list {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(100% + 4px);
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+  max-height: 240px;
+  overflow-y: auto;
+  z-index: 50;
+  font-family: ui-monospace, Menlo, Consolas, monospace;
+  font-size: 13px;
+}
+.suggest-list li { padding: 7px 10px; border-radius: 6px; cursor: pointer; }
+.suggest-list li.active { background: var(--aqua-dim); color: var(--aqua); }
+.suggest-list li.suggest-hint {
+  cursor: default;
+  color: var(--muted);
+  font-size: 11px;
+  border-top: 1px solid var(--border);
+  margin-top: 4px;
+  padding-top: 8px;
+}
 
 .login-wrap { max-width: 420px; margin: 8vh auto 0; }
 .login-logo { display: block; width: 96px; height: 96px; border-radius: 20px; margin: 0 auto 16px; object-fit: cover; }

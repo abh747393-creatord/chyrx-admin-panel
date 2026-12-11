@@ -3,9 +3,11 @@
 -- It creates the tables the panel reads/writes plus Row Level Security.
 --
 -- SECURITY MODEL
--- * `profiles.role = 'admin'` marks admins. Only admins can read the full
---   players table, insert admin_actions / console_commands, and read the
---   audit log.
+-- * `profiles.role = 'owner'` is RockyXreal, the Owner. Only the Owner can
+--   grant/revoke admin panel access (see the role-guard trigger below);
+--   `profiles.role = 'admin'` marks admins. Only admins (and the Owner)
+--   can read the full players table, insert admin_actions /
+--   console_commands, and read the audit log.
 -- * A normal user can read ONLY their own `players` row, matched through
 --   `profiles.minecraft_uuid`. The panel ALSO enforces this in the UI
 --   (routing + hidden nav), but RLS is the real enforcement — the UI alone
@@ -21,7 +23,7 @@ create table if not exists public.profiles (
   id uuid primary key references auth.users (id) on delete cascade,
   minecraft_uuid text,
   minecraft_name text,
-  role text not null default 'player' check (role in ('admin', 'player')),
+  role text not null default 'player' check (role in ('owner', 'admin', 'player')),
   created_at timestamptz not null default now()
 );
 
@@ -119,7 +121,8 @@ alter table public.console_commands enable row level security;
 alter table public.admin_actions enable row level security;
 alter table public.audit_log enable row level security;
 
--- Helper: is the calling user an admin?
+-- Helper: is the calling user an admin (or the Owner, who can do
+-- everything an admin can, plus grant/revoke admin access)?
 create or replace function public.is_admin()
 returns boolean
 language sql
@@ -129,17 +132,70 @@ set search_path = public
 as $$
   select exists (
     select 1 from public.profiles
-    where id = auth.uid() and role = 'admin'
+    where id = auth.uid() and role in ('owner', 'admin')
   );
 $$;
+
+-- Helper: is the calling user the Owner?
+create or replace function public.is_owner()
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (
+    select 1 from public.profiles
+    where id = auth.uid() and role = 'owner'
+  );
+$$;
+
+-- Role guard: a `profiles.role` change is only legal when the caller is
+-- the Owner, and the Owner's own role can never be changed. This is a
+-- TRIGGER (not just a policy) because an RLS policy cannot compare the
+-- old and new role — a subquery in a policy sees the row being written,
+-- so it cannot tell a role change from any other update. The policy
+-- below gates WHO may update which rows; this trigger gates the `role`
+-- field itself. Service-role / direct SQL (no JWT user, auth.uid() is
+-- null) is exempt — that is how the one-off Owner promotion is applied.
+create or replace function public.profiles_role_guard()
+returns trigger
+language plpgsql
+as $$
+begin
+  if old.role is distinct from new.role then
+    if auth.uid() is not null and not public.is_owner() then
+      raise exception 'only the owner can change panel roles';
+    end if;
+    if old.role = 'owner' then
+      raise exception 'the owner role cannot be changed';
+    end if;
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists profiles_role_guard on public.profiles;
+create trigger profiles_role_guard
+  before update on public.profiles
+  for each row execute function public.profiles_role_guard();
 
 -- profiles: users read/update their own row; admins read all.
 drop policy if exists "profiles self read" on public.profiles;
 create policy "profiles self read" on public.profiles
   for select using (id = auth.uid() or public.is_admin());
+-- profiles update: a user may update their own row, and the Owner may
+-- update any row (to grant/revoke admin). The trigger above additionally
+-- forbids non-owners from changing `role` at all, and forbids changing
+-- the Owner's role. One policy (not two) on purpose: multiple UPDATE
+-- policies AND their WITH CHECKs together, so a separate "owner may
+-- change roles" policy would still be blocked by the self-update
+-- policy's check.
 drop policy if exists "profiles self update" on public.profiles;
-create policy "profiles self update" on public.profiles
-  for update using (id = auth.uid());
+drop policy if exists "profiles update" on public.profiles;
+create policy "profiles update" on public.profiles
+  for update using (id = auth.uid() or public.is_owner())
+  with check (id = auth.uid() or public.is_owner());
 -- profiles: a newly signed-up user may create ONLY their own row, and only
 -- as a normal player. The role check is the security: nobody can grant
 -- themselves admin through signup — admins are set by SQL (see DEPLOY.md).
@@ -199,7 +255,7 @@ create policy "audit insert" on public.audit_log
 -- error toast with an empty list. The `anon` role intentionally gets no
 -- grants: the panel must not query Supabase before sign-in.
 -- (service_role already has ALL via the separate GRANT run in the dashboard.)
-grant select, insert on public.profiles to authenticated;
+grant select, insert, update on public.profiles to authenticated;
 grant select on public.players to authenticated;
 grant select on public.server_status to authenticated;
 grant select, insert on public.console_commands to authenticated;
@@ -210,3 +266,16 @@ grant select, insert on public.audit_log to authenticated;
 insert into public.server_status (id, online, version, motd)
 values (1, false, 'Purpur 26.3', 'Welcome to Chyrx — Java + Bedrock crossplay SMP')
 on conflict (id) do nothing;
+
+-- Supabase Realtime: the panel subscribes to postgres_changes on every
+-- table it reads, so the UI updates the moment the VPS sync / relay /
+-- panel writes new data (no manual refresh). These lines MUST be run on
+-- the LIVE Supabase DB (SQL Editor) — until then the channel receives no
+-- events and the panel falls back to the initial fetch + Refresh button.
+-- Safe to re-run: `alter publication ... add table` is idempotent for
+-- tables already in the publication.
+alter publication supabase_realtime add table public.players;
+alter publication supabase_realtime add table public.server_status;
+alter publication supabase_realtime add table public.console_commands;
+alter publication supabase_realtime add table public.admin_actions;
+alter publication supabase_realtime add table public.audit_log;

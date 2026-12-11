@@ -114,14 +114,25 @@ def strip_log_prefix(line):
 
 
 def run_console_command(command, wait=3.0):
-    """Send a command, wait, return the new log lines it produced."""
+    """Send a command, wait for its log output, return the new log lines
+    it produced. Returns as soon as output exists after a 1s minimum
+    collection window (fast commands like /list land in ~1s instead of
+    the old fixed 3s wait); slow commands still get the full `wait`."""
     try:
         before = LOG_PATH.stat().st_size
     except OSError:
         before = 0
     send_to_console(command)
-    time.sleep(wait)
-    lines = read_log_tail_since(before)
+    started = time.time()
+    deadline = started + wait
+    lines = []
+    while True:
+        time.sleep(0.25)
+        lines = read_log_tail_since(before)
+        if lines and time.time() - started >= 1.0:
+            break
+        if time.time() >= deadline:
+            break
     # Drop the "CONSOLE issued server command" echo line itself; keep the
     # actual output. Keep everything else (some commands print many lines).
     out = []
@@ -198,11 +209,40 @@ def target_online(target_uuid):
     return None
 
 
+# Server power actions — NOT console commands. The panel's console
+# blocklist forbids typed `stop`/`restart`, and these buttons use their
+# own deliberate path: the relay runs systemctl directly (it runs as
+# root — the systemd unit has no User=, so no sudo is needed). They are
+# handled in process_admin_actions BEFORE action_to_command, and never
+# reach the game console.
+SERVER_ACTIONS = {"server_stop": "stop", "server_restart": "restart", "server_start": "start"}
+
+
+def run_systemctl(subcommand):
+    """systemctl <subcommand> minecraft, with a timeout. Returns the
+    command output (or a short confirmation when it prints nothing)."""
+    r = subprocess.run(["systemctl", subcommand, "minecraft"],
+                       capture_output=True, text=True, timeout=120)
+    if r.returncode != 0:
+        raise RuntimeError(
+            f"systemctl {subcommand} minecraft failed: "
+            f"{(r.stderr or r.stdout).strip()}")
+    return (r.stdout or "").strip() or f"minecraft {subcommand}ed"
+
+
+def clean_text(text):
+    """Free text (kick/ban reason, /tell message) that goes into a console
+    command: strip newlines/CRs — a newline stuffed into the screen
+    session acts as Enter and could inject a second console command —
+    and collapse whitespace. Returns "" for empty input."""
+    return " ".join(str(text or "").replace("\r", " ").replace("\n", " ").split())
+
+
 def action_to_command(action, target_name, details):
     details = details or {}
     # Tolerate the panel's older detail keys as well as the relay's own.
     amount = details.get("amount", details.get("value"))
-    reason = details.get("reason", "")
+    reason = clean_text(details.get("reason", ""))
     if action == "balance_set":
         return f"eco set {target_name} {amount}"
     if action == "balance_give":
@@ -216,8 +256,12 @@ def action_to_command(action, target_name, details):
     if action == "deop":
         return f"deop {target_name}"
     if action == "kick":
+        # /kick <player> <reason> — the reason shows on the kicked
+        # player's disconnect screen. Empty reason = plain kick.
         return f"kick {target_name} {reason}".strip()
     if action == "ban":
+        # /ban <player> <reason> — the reason shows when the banned
+        # player tries to rejoin. Empty reason = plain ban.
         return f"ban {target_name} {reason}".strip()
     if action == "unban":
         return f"pardon {target_name}"
@@ -248,7 +292,10 @@ def action_to_command(action, target_name, details):
 def process_console_commands():
     for row in poll_table("console_commands"):
         rid = row["id"]
-        command = (row.get("command") or "").strip()
+        # Strip a leading "/" (Minecraft-style): the server console takes
+        # commands without a slash, and normalising here keeps behaviour
+        # identical whether the panel sent "/list" or "list".
+        command = (row.get("command") or "").strip().lstrip("/")
         log(f"console_commands #{rid}: {command!r}")
         if not command:
             update_row("console_commands", rid,
@@ -278,6 +325,19 @@ def process_admin_actions():
                 details = json.loads(details)
             except ValueError:
                 details = {}
+        if action in SERVER_ACTIONS:
+            # Server power (Stop / Restart / Start): systemctl, not the
+            # game console. The panel confirms these in its own modal
+            # first; the relay just executes the deliberate action.
+            try:
+                out = run_systemctl(SERVER_ACTIONS[action])
+                log(f"admin_actions #{rid}: {action} -> systemctl {SERVER_ACTIONS[action]} minecraft: {out!r}")
+                update_row("admin_actions", rid,
+                           {"status": "done", "result": out})
+            except Exception as exc:  # noqa: BLE001
+                update_row("admin_actions", rid,
+                           {"status": "failed", "result": f"error: {exc}"})
+            continue
         command = action_to_command(action, target, details)
         log(f"admin_actions #{rid}: {action} -> {command!r}")
         if action in UNSUPPORTED_ACTIONS:
@@ -314,9 +374,23 @@ def process_admin_actions():
                            {"status": "failed",
                             "result": f"player must be online for {action} — no such player online: {output}"})
             else:
+                result = output or "(no output)"
+                # Give item WITH a message: /tell the player right after
+                # the give — but ONLY when the give demonstrably worked
+                # (vanilla /give prints "Gave N [Item] to <player>"). If
+                # the give output can't confirm success, the message is
+                # NOT sent — better a missing message than a message for
+                # an item the player never received.
+                message = clean_text(details.get("message", "")) if action == "give_item" else ""
+                if message:
+                    if "Gave " in output:
+                        run_console_command(f"tell {target} {message}")
+                        result = f"{result}\nMessage sent to {target}: {message}"
+                    else:
+                        result = f"{result}\nMessage NOT sent — the give could not be confirmed from its output."
                 update_row("admin_actions", rid,
                            {"status": "done",
-                            "result": output or "(no output)"})
+                            "result": result})
         except Exception as exc:  # noqa: BLE001
             update_row("admin_actions", rid,
                        {"status": "failed", "result": f"error: {exc}"})
@@ -326,7 +400,10 @@ def live_loop(once=False):
     if not SUPABASE_URL or not SUPABASE_KEY:
         raise SystemExit("Live mode needs SUPABASE_URL + "
                          "SUPABASE_SERVICE_ROLE_KEY env vars.")
-    log("Console relay live mode: polling Supabase every 10s")
+    # 2s poll: a console command is picked up within ~2s of queueing (was
+    # 10s), so a `list` round-trip lands in ~4-6s instead of ~12s. 1s would
+    # hammer Supabase (each cycle is 2 REST reads); 2s is the balance.
+    log("Console relay live mode: polling Supabase every 2s")
     while True:
         try:
             process_console_commands()
@@ -335,7 +412,7 @@ def live_loop(once=False):
             log(f"poll cycle error: {exc}")
         if once:
             break
-        time.sleep(10)
+        time.sleep(2)
 
 
 # ---------------------------------------------------------------- CLI

@@ -5,13 +5,13 @@ import { useRouter } from "next/navigation";
 import { PlayerAvatar, RankBadge, RequireAuth } from "@/components/ui";
 import { useAuth } from "@/lib/auth";
 import { useData } from "@/lib/store";
-import { formatBalance } from "@/lib/types";
+import { formatBalance, isAdminRole } from "@/lib/types";
 
 export default function EconomyPage() {
   const { data, loading } = useData();
   const { user } = useAuth();
   const router = useRouter();
-  const isAdmin = user?.role === "admin";
+  const isAdmin = isAdminRole(user?.role);
 
   const total = data?.players.reduce((s, p) => s + p.balance, 0) ?? 0;
   const richest = [...(data?.players ?? [])].sort((a, b) => b.balance - a.balance);

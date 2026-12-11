@@ -5,17 +5,20 @@
 
 import { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
-import { PlayerAvatar, RankBadge, RequireAuth, OnlineDot } from "@/components/ui";
+import { ConfirmModal, PlayerAvatar, RankBadge, RequireAuth, OnlineDot } from "@/components/ui";
 import { useAuth } from "@/lib/auth";
 import { useData } from "@/lib/store";
 import { showToast } from "@/lib/toast";
-import { RANK_GROUPS, formatBalance, rankLabel, type AdminActionType, type InventoryItem } from "@/lib/types";
+import { RANK_GROUPS, formatBalance, isAdminRole, isOwnerRole, rankLabel, type AdminActionType, type InventoryItem } from "@/lib/types";
 
-// Item icons from the mcasset.cloud CDN (Minecraft 1.21.11, same as the
-// server). Verified 2026-12-11: assets.mcasset.cloud returns real 16x16
-// PNGs (image/png). Most items live in textures/item/, blocks in
-// textures/block/; the <img> tries item/ then block/, and falls back to the
-// text name when neither exists (custom/unknown items).
+// Item icons: LOCAL textures first (public/items/, served by Vercel from
+// the same origin — fast), then the mcasset.cloud CDN, then the text name.
+// The CDN is slow from Rocky's location and some items never load there,
+// so common items must load locally; the CDN fallback covers items not
+// (yet) bundled. Most items live in textures/item/, blocks in
+// textures/block/; the <img> tries each source in order and falls back to
+// the text name when none exists (custom/unknown items).
+const LOCAL_BASE = "/items";
 const MCASSET_BASE = "https://assets.mcasset.cloud/1.21.11/assets/minecraft/textures";
 
 // A few items have no texture named after the item id: stairs/fences reuse
@@ -29,13 +32,30 @@ const ITEM_TEXTURE_OVERRIDES: Record<string, string> = {
   jungle_fence: "block/jungle_planks.png",
   rose_bush: "block/rose_bush_top.png",
   pointed_dripstone: "block/pointed_dripstone_down_tip.png",
+  // oak_wood (bark on all sides) has no texture of its own on the CDN —
+  // the log side texture is the right visual.
+  oak_wood: "block/oak_log.png",
 };
 
 function itemTextureUrls(id: string): string[] {
   const name = id.replace(/^minecraft:/, "");
   const urls: string[] = [];
   const override = ITEM_TEXTURE_OVERRIDES[name];
+  // Local first: override target, cushion wool proxy, item/, block/.
+  if (override) urls.push(`${LOCAL_BASE}/${override}`);
+  // Custom cushion items (e.g. minecraft:black_cushion) have no vanilla
+  // texture — a wool block of the same colour is the closest visual proxy
+  // (verified 2026-12-11: block/black_wool.png is a real 16x16 PNG).
+  // Generic rule so any colour works: <colour>_cushion →
+  // block/<colour>_wool.png. If the wool texture ever 404s, the <img>
+  // onError chain still falls through to the text name.
+  const cushion = /^([a-z_]+)_cushion$/.exec(name);
+  if (cushion) urls.push(`${LOCAL_BASE}/block/${cushion[1]}_wool.png`);
+  urls.push(`${LOCAL_BASE}/item/${name}.png`);
+  urls.push(`${LOCAL_BASE}/block/${name}.png`);
+  // CDN fallback (same order) for items not bundled locally.
   if (override) urls.push(`${MCASSET_BASE}/${override}`);
+  if (cushion) urls.push(`${MCASSET_BASE}/block/${cushion[1]}_wool.png`);
   urls.push(`${MCASSET_BASE}/item/${name}.png`);
   urls.push(`${MCASSET_BASE}/block/${name}.png`);
   return urls;
@@ -104,7 +124,7 @@ export default function PlayerDetailPage() {
   const params = useParams();
   const uuid = String(params.uuid);
   const { user } = useAuth();
-  const { data, loading, submitAdminAction } = useData();
+  const { data, loading, refresh, setPanelRole, submitAdminAction } = useData();
   const router = useRouter();
 
   const [balanceInput, setBalanceInput] = useState("");
@@ -116,10 +136,32 @@ export default function PlayerDetailPage() {
   const [itemId, setItemId] = useState("minecraft:diamond");
   const [itemCount, setItemCount] = useState("1");
   const [busy, setBusy] = useState(false);
+  // Optional messages shown to the player at the same time as the action:
+  // kick/ban reason (shown on the disconnect / rejoin screen) and a
+  // message sent with a given item (/tell right after the /give).
+  const [kickMessage, setKickMessage] = useState("");
+  const [banMessage, setBanMessage] = useState("");
+  const [giveMessage, setGiveMessage] = useState("");
+  const [refreshing, setRefreshing] = useState(false);
+  const [refreshedAt, setRefreshedAt] = useState<string | null>(null);
+
+  async function onRefresh() {
+    setRefreshing(true);
+    try {
+      await refresh();
+      setRefreshedAt(new Date().toLocaleTimeString());
+    } finally {
+      setRefreshing(false);
+    }
+  }
 
   const player = data?.players.find((p) => p.uuid === uuid) ?? null;
-  const isAdmin = user?.role === "admin";
+  const isAdmin = isAdminRole(user?.role);
+  const isOwner = isOwnerRole(user?.role);
   const isOwn = user?.minecraftUuid === uuid;
+  /** This player's panel role (owner/admin/player), or undefined when
+   * they have no panel account yet. */
+  const panelRole = player ? data?.panelRoles[player.uuid] : undefined;
 
   // Non-admin users may only view their own profile. Users whose
   // profiles.minecraft_uuid is not linked yet have no own profile to go to,
@@ -127,7 +169,7 @@ export default function PlayerDetailPage() {
   // "Redirecting…" forever.
   useEffect(() => {
     if (!loading && user && !isAdmin && (!user.minecraftUuid || uuid !== user.minecraftUuid)) {
-      router.replace(user.minecraftUuid ? `/players/${user.minecraftUuid}` : "/");
+      router.replace(user.minecraftUuid ? `/players/${user.minecraftUuid}` : "/dashboard");
     }
   }, [loading, user, isAdmin, uuid, router]);
 
@@ -170,7 +212,35 @@ export default function PlayerDetailPage() {
     }
   }
 
-  const confirm = (msg: string) => window.confirm(msg);
+  // Pending confirmation for a destructive / money-changing admin action.
+  // Shown in the styled ConfirmModal (never the browser's window.confirm).
+  // Confirm runs the stored action; Cancel clears it and does nothing.
+  interface PendingConfirm {
+    title: string;
+    message: string;
+    confirmLabel: string;
+    danger?: boolean;
+    // Either an in-game admin_action (action + details) or a direct
+    // callback (run) — e.g. a panel-role change, which writes to the
+    // profiles table instead of going through the relay.
+    action?: AdminActionType;
+    details?: Record<string, unknown>;
+    run?: () => void | Promise<void>;
+  }
+  const [pending, setPending] = useState<PendingConfirm | null>(null);
+  const askConfirm = (p: PendingConfirm) => setPending(p);
+  const confirmPending = () => {
+    if (!pending) return;
+    const p = pending;
+    setPending(null);
+    // The message was captured in the action details — clear the input so
+    // the next kick/ban/give starts clean and can't reuse stale text.
+    if (p.action === "kick") setKickMessage("");
+    if (p.action === "ban") setBanMessage("");
+    if (p.action === "give_item") setGiveMessage("");
+    if (p.run) void p.run();
+    else if (p.action) void run(p.action, p.details ?? {});
+  };
 
   return (
     <RequireAuth>
@@ -181,8 +251,12 @@ export default function PlayerDetailPage() {
             {player.name}
           </span>
         </h1>
-        <span>
+        <span style={{ display: "flex", alignItems: "center", gap: 10 }}>
           <RankBadge group={player.group} /> <OnlineDot online={player.online} />
+          <button className="btn-primary" onClick={onRefresh} disabled={refreshing || loading}>
+            {refreshing ? "Refreshing…" : "⟳ Refresh"}
+          </button>
+          {refreshedAt ? <span className="muted small">Updated {refreshedAt}</span> : null}
         </span>
       </div>
 
@@ -247,14 +321,15 @@ export default function PlayerDetailPage() {
             // touch armor or the ender chest, so those grids have none.
             onRemoveItem={
               isAdmin
-                ? (item) => {
-                    if (
-                      confirm(
-                        `Remove ${item.name} ×${item.count} from ${player.name}'s inventory? The player must be online.`,
-                      )
-                    )
-                      void run("remove_item", { itemId: item.id, count: item.count, slot: item.slot });
-                  }
+                ? (item) =>
+                    askConfirm({
+                      title: "Remove item",
+                      message: `Remove ${item.name} ×${item.count} from ${player.name}'s inventory? The player must be online.`,
+                      confirmLabel: "Remove",
+                      danger: true,
+                      action: "remove_item",
+                      details: { itemId: item.id, count: item.count, slot: item.slot },
+                    })
                 : undefined
             }
           />
@@ -263,14 +338,16 @@ export default function PlayerDetailPage() {
               <button
                 className="btn-danger"
                 disabled={busy || player.inventory.length === 0}
-                onClick={() => {
-                  if (
-                    confirm(
-                      `Clear ALL items from ${player.name}'s main inventory? This cannot be undone. Armor and ender chest are not touched. The player must be online.`,
-                    )
-                  )
-                    void run("clear_inventory", {});
-                }}
+                onClick={() =>
+                  askConfirm({
+                    title: "Clear inventory",
+                    message: `Clear ALL items from ${player.name}'s main inventory? This cannot be undone. Armor and ender chest are not touched. The player must be online.`,
+                    confirmLabel: "Clear inventory",
+                    danger: true,
+                    action: "clear_inventory",
+                    details: {},
+                  })
+                }
               >
                 Clear inventory
               </button>
@@ -315,8 +392,21 @@ export default function PlayerDetailPage() {
                 onClick={() => {
                   const v = Number(balanceInput);
                   if (Number.isNaN(v)) return showToast("Enter a valid amount.", "warn");
-                  const action: AdminActionType = balanceMode === "set" ? "set_balance" : balanceMode === "give" ? "give_balance" : "take_balance";
-                  void run(action, { value: v });
+                  const action: AdminActionType =
+                    balanceMode === "set" ? "set_balance" : balanceMode === "give" ? "give_balance" : "take_balance";
+                  const verb =
+                    balanceMode === "set"
+                      ? `Set ${player.name}'s balance to $${v}`
+                      : balanceMode === "give"
+                        ? `Give $${v} to ${player.name}`
+                        : `Take $${v} from ${player.name}`;
+                  askConfirm({
+                    title: "Balance",
+                    message: `${verb}?`,
+                    confirmLabel: balanceMode === "set" ? "Set balance" : balanceMode === "give" ? "Give" : "Take",
+                    action,
+                    details: { value: v },
+                  });
                 }}
               >
                 Apply balance
@@ -338,10 +428,15 @@ export default function PlayerDetailPage() {
               <button
                 className="btn-primary"
                 disabled={busy}
-                onClick={() => {
-                  if (confirm(`Change ${player.name}'s rank to ${rankLabel(rankInput)} (${rankInput})?`))
-                    void run("set_rank", { value: rankInput, label: rankLabel(rankInput) });
-                }}
+                onClick={() =>
+                  askConfirm({
+                    title: "Change rank",
+                    message: `Change ${player.name}'s rank to ${rankLabel(rankInput)} (${rankInput})?`,
+                    confirmLabel: "Set rank",
+                    action: "set_rank",
+                    details: { value: rankInput, label: rankLabel(rankInput) },
+                  })
+                }
               >
                 Set rank
               </button>
@@ -376,7 +471,13 @@ export default function PlayerDetailPage() {
                 onClick={() => {
                   const v = Number(questInput);
                   if (Number.isNaN(v)) return showToast("Enter a valid number.", "warn");
-                  void run("set_quest_points", { value: v });
+                  askConfirm({
+                    title: "Quest points",
+                    message: `Set ${player.name}'s quest points to ${v}?`,
+                    confirmLabel: "Set quest points",
+                    action: "set_quest_points",
+                    details: { value: v },
+                  });
                 }}
               >
                 Set quest points
@@ -393,18 +494,52 @@ export default function PlayerDetailPage() {
                 <label>Count</label>
                 <input type="number" min="1" max="64" value={itemCount} onChange={(e) => setItemCount(e.target.value)} />
               </div>
+              <div className="field">
+                <label>Message to player (optional)</label>
+                <input
+                  value={giveMessage}
+                  onChange={(e) => setGiveMessage(e.target.value)}
+                  placeholder="Message shown to the player"
+                  maxLength={200}
+                />
+              </div>
               <button
                 disabled={busy}
                 onClick={() => {
                   const c = Number(itemCount);
                   if (!itemId.trim() || Number.isNaN(c) || c < 1) return showToast("Enter a valid item id and count.", "warn");
-                  void run("give_item", { itemId: itemId.trim(), count: c });
+                  const msg = giveMessage.trim();
+                  askConfirm({
+                    title: "Give item",
+                    message: `Give ${itemId.trim()} ×${c} to ${player.name}?${msg ? ` Message shown to the player: "${msg}"` : ""}`,
+                    confirmLabel: "Give item",
+                    action: "give_item",
+                    details: { itemId: itemId.trim(), count: c, message: msg },
+                  });
                 }}
               >
                 Give item
               </button>
 
               <h3 className="mt">Moderation</h3>
+              <div className="field">
+                <label>Kick reason (optional)</label>
+                <input
+                  value={kickMessage}
+                  onChange={(e) => setKickMessage(e.target.value)}
+                  placeholder="Reason shown to the player"
+                  maxLength={200}
+                />
+              </div>
+              <div className="field">
+                <label>Ban reason (optional)</label>
+                <input
+                  value={banMessage}
+                  onChange={(e) => setBanMessage(e.target.value)}
+                  placeholder="Reason shown to the player"
+                  maxLength={200}
+                />
+              </div>
               <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                 <button disabled={busy} onClick={() => void run("heal", {})}>
                   Heal
@@ -412,13 +547,33 @@ export default function PlayerDetailPage() {
                 <button disabled={busy} onClick={() => void run("feed", {})}>
                   Feed
                 </button>
-                <button disabled={busy} onClick={() => void run("toggle_op", { value: !player.op })}>
+                <button
+                  disabled={busy}
+                  onClick={() =>
+                    askConfirm({
+                      title: player.op ? "Remove OP" : "Give OP",
+                      message: player.op ? `Remove OP from ${player.name}?` : `Give OP to ${player.name}?`,
+                      confirmLabel: player.op ? "Remove OP" : "Give OP",
+                      danger: player.op,
+                      action: "toggle_op",
+                      details: { value: !player.op },
+                    })
+                  }
+                >
                   {player.op ? "Remove OP" : "Give OP"}
                 </button>
                 <button
                   disabled={busy}
                   onClick={() => {
-                    if (confirm(`Kick ${player.name} from the server?`)) void run("kick", {});
+                    const reason = kickMessage.trim();
+                    askConfirm({
+                      title: "Kick player",
+                      message: `Kick ${player.name} from the server?${reason ? ` Reason shown to the player: "${reason}"` : ""}`,
+                      confirmLabel: "Kick",
+                      danger: true,
+                      action: "kick",
+                      details: { reason },
+                    });
                   }}
                 >
                   Kick
@@ -427,23 +582,95 @@ export default function PlayerDetailPage() {
                   className="btn-danger"
                   disabled={busy}
                   onClick={() => {
-                    if (confirm(`${player.banned ? "Unban" : "Ban"} ${player.name}?`))
-                      void run(player.banned ? "unban" : "ban", {});
+                    const reason = banMessage.trim();
+                    askConfirm({
+                      title: player.banned ? "Unban player" : "Ban player",
+                      message: `${player.banned ? "Unban" : "Ban"} ${player.name}?${!player.banned && reason ? ` Reason shown to the player: "${reason}"` : ""}`,
+                      confirmLabel: player.banned ? "Unban" : "Ban",
+                      danger: !player.banned,
+                      action: player.banned ? "unban" : "ban",
+                      details: { reason },
+                    });
                   }}
                 >
                   {player.banned ? "Unban" : "Ban"}
                 </button>
                 <button
                   disabled={busy}
-                  onClick={() => void run(player.muted ? "unmute" : "mute", {})}
+                  onClick={() =>
+                    askConfirm({
+                      title: player.muted ? "Unmute player" : "Mute player",
+                      message: `${player.muted ? "Unmute" : "Mute"} ${player.name}?`,
+                      confirmLabel: player.muted ? "Unmute" : "Mute",
+                      action: player.muted ? "unmute" : "mute",
+                      details: {},
+                    })
+                  }
                 >
                   {player.muted ? "Unmute" : "Mute"}
                 </button>
               </div>
             </div>
           </div>
+          {isOwner && panelRole !== "owner" && (
+            <div style={{ borderTop: "1px solid var(--border)", marginTop: 16, paddingTop: 16 }}>
+              <h3>Panel Access</h3>
+              <p className="small muted">
+                Only the Owner can grant panel access. The player must have a panel account first — ask them to
+                sign up with their Minecraft username, then promote them here. Current panel role:{" "}
+                <strong>{panelRole ?? "no account"}</strong>.
+              </p>
+              {panelRole === "admin" ? (
+                <button
+                  className="btn-danger"
+                  disabled={busy}
+                  onClick={() =>
+                    askConfirm({
+                      title: "Remove Admin",
+                      message: `Remove admin panel access from ${player.name}? They will go back to a normal player (own profile only).`,
+                      confirmLabel: "Remove Admin",
+                      danger: true,
+                      run: () => {
+                        if (user) void setPanelRole(user, player, "player");
+                      },
+                    })
+                  }
+                >
+                  Remove Admin
+                </button>
+              ) : (
+                <button
+                  className="btn-primary"
+                  disabled={busy || !panelRole}
+                  onClick={() =>
+                    askConfirm({
+                      title: "Make Admin",
+                      message: `Give ${player.name} admin panel access? They will be able to manage players, use the console and run admin actions.`,
+                      confirmLabel: "Make Admin",
+                      run: () => {
+                        if (user) void setPanelRole(user, player, "admin");
+                      },
+                    })
+                  }
+                >
+                  Make Admin
+                </button>
+              )}
+              {!panelRole && <p className="small muted">No panel account yet — this player has not signed up.</p>}
+            </div>
+          )}
         </div>
       )}
+      <ConfirmModal
+        open={pending !== null}
+        title={pending?.title ?? ""}
+        message={pending?.message ?? ""}
+        confirmLabel={pending?.confirmLabel ?? "Confirm"}
+        danger={pending?.danger ?? false}
+        busy={busy}
+        onConfirm={confirmPending}
+        onCancel={() => setPending(null)}
+      />
     </RequireAuth>
   );
 }

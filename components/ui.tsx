@@ -6,7 +6,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useAuth } from "@/lib/auth";
-import { rankLabel } from "@/lib/types";
+import { isAdminRole, rankLabel } from "@/lib/types";
 
 export function PlayerAvatar({ uuid, name, size = 40 }: { uuid: string; name: string; size?: number }) {
   const [failed, setFailed] = useState(false);
@@ -83,9 +83,68 @@ export function ToastHost() {
   );
 }
 
+/** Styled confirmation modal — replaces the browser's native
+ * window.confirm() everywhere in the panel. Dark Chyrx card, aqua accent
+ * (or filled red when `danger`), Confirm/Cancel buttons. Escape or a
+ * backdrop click cancels; Enter confirms (unless focus is on a button,
+ * in which case that button handles the key). Confirm runs the action;
+ * Cancel does nothing. */
+export function ConfirmModal({
+  open,
+  title,
+  message,
+  confirmLabel,
+  cancelLabel = "Cancel",
+  danger = false,
+  busy = false,
+  onConfirm,
+  onCancel,
+}: {
+  open: boolean;
+  title: string;
+  message: string;
+  confirmLabel: string;
+  cancelLabel?: string;
+  danger?: boolean;
+  busy?: boolean;
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onCancel();
+      // Enter confirms — but not when a button already has focus (the
+      // focused button handles Enter itself; firing onConfirm too would
+      // confirm right after the user pressed Cancel).
+      if (e.key === "Enter" && (e.target as HTMLElement | null)?.tagName !== "BUTTON") onConfirm();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, onCancel, onConfirm]);
+
+  if (!open) return null;
+  return (
+    <div className="modal-backdrop" onClick={onCancel}>
+      <div className="modal-card" role="dialog" aria-modal="true" aria-label={title} onClick={(e) => e.stopPropagation()}>
+        <h3>{title}</h3>
+        <p className="muted" style={{ margin: 0 }}>{message}</p>
+        <div className="modal-actions">
+          <button onClick={onCancel} disabled={busy}>{cancelLabel}</button>
+          <button className={danger ? "btn-danger-solid" : "btn-primary"} onClick={onConfirm} disabled={busy} autoFocus>
+            {confirmLabel}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 const NAV = [
-  { href: "/", label: "Dashboard" },
+  { href: "/dashboard", label: "Dashboard" },
   { href: "/players", label: "Players", adminOnly: true },
+  { href: "/leaderboards", label: "Leaderboards" },
+  { href: "/rules", label: "Rules" },
   { href: "/server", label: "Server Details" },
   { href: "/economy", label: "Economy" },
   { href: "/social", label: "Social Media" },
@@ -99,7 +158,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
 
   if (!user) return <>{children}</>;
 
-  const isAdmin = user.role === "admin";
+  const isAdmin = isAdminRole(user.role);
   return (
     <div className="layout">
       <aside className="sidebar">
@@ -121,7 +180,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
             <>
               <div className="nav-section">Your Player</div>
               <Link
-                href={user.minecraftUuid ? `/players/${user.minecraftUuid}` : "/"}
+                href={user.minecraftUuid ? `/players/${user.minecraftUuid}` : "/dashboard"}
                 className={`nav-link ${pathname.startsWith("/players/") ? "active" : ""}`}
               >
                 My Profile
@@ -168,11 +227,11 @@ export function RequireAuth({ adminOnly = false, children }: { adminOnly?: boole
       router.replace("/login");
       return;
     }
-    if (adminOnly && user.role !== "admin") {
-      router.replace("/");
+    if (adminOnly && !isAdminRole(user.role)) {
+      router.replace("/dashboard");
     }
   }, [user, loading, adminOnly, router]);
   if (loading || !user) return <p className="muted">Loading…</p>;
-  if (adminOnly && user.role !== "admin") return <p className="muted">Redirecting…</p>;
+  if (adminOnly && !isAdminRole(user.role)) return <p className="muted">Redirecting…</p>;
   return <>{children}</>;
 }
