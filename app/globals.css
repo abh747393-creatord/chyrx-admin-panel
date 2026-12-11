@@ -182,6 +182,7 @@ tbody tr { cursor: pointer; }
 .inv-slot .inv-name { font-size: 9px; line-height: 1.15; text-align: center; color: var(--muted); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .inv-slot .inv-count { position: absolute; top: 2px; right: 4px; font-size: 10px; font-weight: 700; color: var(--aqua); }
 .inv-slot .inv-ench { font-size: 8px; color: #c084fc; text-align: center; line-height: 1.1; }
+.inv-slot .inv-icon { width: 30px; height: 30px; image-rendering: pixelated; flex: none; }
 .inv-slot.empty { opacity: 0.45; }
 .inv-row-label { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 1px; margin: 14px 0 6px; }
 

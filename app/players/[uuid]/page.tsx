@@ -11,12 +11,59 @@ import { useData } from "@/lib/store";
 import { showToast } from "@/lib/toast";
 import { RANK_GROUPS, formatBalance, rankLabel, type AdminActionType, type InventoryItem } from "@/lib/types";
 
+// Item icons from the mcasset.cloud CDN (Minecraft 1.21.11, same as the
+// server). Verified 2026-12-11: assets.mcasset.cloud returns real 16x16
+// PNGs (image/png). Most items live in textures/item/, blocks in
+// textures/block/; the <img> tries item/ then block/, and falls back to the
+// text name when neither exists (custom/unknown items).
+const MCASSET_BASE = "https://assets.mcasset.cloud/1.21.11/assets/minecraft/textures";
+
+// A few items have no texture named after the item id: stairs/fences reuse
+// their material texture, grass block only has side/top textures.
+const ITEM_TEXTURE_OVERRIDES: Record<string, string> = {
+  grass_block: "block/grass_block_side.png",
+  quartz_stairs: "block/quartz_block_side.png",
+  oak_stairs: "block/oak_planks.png",
+  spruce_stairs: "block/spruce_planks.png",
+  polished_andesite_stairs: "block/polished_andesite.png",
+  jungle_fence: "block/jungle_planks.png",
+  rose_bush: "block/rose_bush_top.png",
+  pointed_dripstone: "block/pointed_dripstone_down_tip.png",
+};
+
+function itemTextureUrls(id: string): string[] {
+  const name = id.replace(/^minecraft:/, "");
+  const urls: string[] = [];
+  const override = ITEM_TEXTURE_OVERRIDES[name];
+  if (override) urls.push(`${MCASSET_BASE}/${override}`);
+  urls.push(`${MCASSET_BASE}/item/${name}.png`);
+  urls.push(`${MCASSET_BASE}/block/${name}.png`);
+  return urls;
+}
+
+function ItemIcon({ item }: { item: InventoryItem }) {
+  const urls = itemTextureUrls(item.id);
+  const [idx, setIdx] = useState(0);
+  if (idx >= urls.length) return null;
+  return (
+    <img
+      className="inv-icon"
+      src={urls[idx]}
+      alt={item.name}
+      draggable={false}
+      loading="lazy"
+      onError={() => setIdx((i) => i + 1)}
+    />
+  );
+}
+
 function ItemCell({ item }: { item: InventoryItem | null }) {
   if (!item) return <div className="inv-slot empty" />;
   const title = `${item.name} ×${item.count}${item.enchantments.length ? `\n${item.enchantments.join(", ")}` : ""}\n${item.id}`;
   return (
     <div className="inv-slot" title={title}>
       <span className="inv-count">×{item.count}</span>
+      <ItemIcon key={item.id} item={item} />
       <span className="inv-name">{item.name}</span>
       {item.enchantments.length > 0 && <span className="inv-ench">{item.enchantments.join(", ")}</span>}
     </div>
