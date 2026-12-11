@@ -58,19 +58,37 @@ vercel --prod     # redeploy with env vars
    `supabase/schema.sql` from this repo → Run. This creates `profiles`,
    `players`, `server_status`, `console_commands`, `admin_actions`, `audit_log`
    plus the RLS policies.
-3. **Create the admin user:**
-   - Authentication → Users → **Add user** → email + password (e.g. Rocky's email).
-     Confirm the email if confirmation is on (or disable email confirmation in
-     Auth → Providers → Email for a private admin panel).
-   - Copy the new user's UUID, then in the SQL editor run:
+3. **Create the admin user** — login uses **Minecraft username + password**
+   (no email). Behind the scenes the panel maps a username to a synthetic
+   Supabase Auth email, e.g. `RockyXreal` → `rockyxreal@chyrx.local`; the
+   password is the Supabase Auth password. That address can never receive
+   mail, so first **turn OFF email confirmation**: Auth → Providers → Email →
+   disable "Confirm email". (Otherwise new signups can never sign in.)
+   Then either:
+   - **Recommended — sign up in the panel:** open the Vercel URL → **Create
+     account** → Minecraft username (e.g. `RockyXreal`) + password. This
+     creates the Auth user and a `profiles` row with `role = 'player'`.
+     Then promote it to admin in the SQL editor:
+     ```sql
+     update public.profiles
+     set role = 'admin', minecraft_uuid = '<rockyxreal-minecraft-uuid>'
+     where minecraft_name = 'RockyXreal';
+     ```
+     (RockyXreal's in-game UUID is `bf9ea884-30cf-3777-8794-2573a5aea18a`.)
+   - **Or create in the Supabase dashboard:** Authentication → Users → **Add
+     user** → email `rockyxreal@chyrx.local` + password, then in the SQL
+     editor run:
      ```sql
      insert into public.profiles (id, minecraft_uuid, minecraft_name, role)
      values ('<user-uuid>', '<rockyxreal-minecraft-uuid>', 'RockyXreal', 'admin');
      ```
-   - For normal players: create their Auth user the same way, then insert a
-     `profiles` row with `role = 'player'` and their `minecraft_uuid` — that UUID
-     is what links their login to their in-game player row (and is what restricts
-     them to their own profile).
+   - For normal players: they **sign up in the panel** with their Minecraft
+     username — the `profiles` row is created automatically as `player`.
+     Their own in-game profile only appears once an admin links their
+     `minecraft_uuid` (that UUID is what restricts them to their own row);
+     until then they can still use the dashboard, server details and social
+     pages. Nobody can grant themselves admin through signup — the RLS
+     insert policy only allows `role = 'player'` for self-inserts.
 4. **Live data:** the VPS sync/relay (in the `vps/` directory, built by a parallel
    task) must be running on the VPS with the **service role key** so it can upsert
    `players`/`server_status` and consume the `console_commands` / `admin_actions`
@@ -82,11 +100,14 @@ vercel --prod     # redeploy with env vars
 
 - Open the Vercel URL → you should land on `/login`.
 - **Demo mode:** two demo login buttons, DEMO MODE banner on every page.
-- **Live mode:** email/password sign-in; admin sees Players + Console in the sidebar.
+- **Live mode:** Minecraft username/password sign-in, plus a **Create account**
+  link (username + password, 3–16 chars, letters/numbers/underscore). Admin
+  sees Players + Console in the sidebar.
 - Check as admin: `/players` lists players, `/console` sends `list` (queued → done
   once the relay runs).
 - Check as player: no Players/Console links; `/players` and `/console` redirect
-  to the dashboard; own profile at `/players/<own-uuid>` works.
+  to the dashboard; own profile at `/players/<own-uuid>` works once their
+  `minecraft_uuid` is linked (see step 3).
 
 ## 5. Updating later
 
@@ -100,6 +121,17 @@ git add . && git commit -m "…" && git push   # Vercel auto-deploys on push to 
   missing env var. Demo mode needs none, so a bare deploy should always pass.
 - **Login says "Supabase is not configured":** the two `NEXT_PUBLIC_*` vars are
   missing in Vercel → add them and redeploy.
+- **Signup says the account was created but can't sign in / email confirmation
+  required:** email confirmation is ON in Supabase → turn it OFF (Auth →
+  Providers → Email), or confirm the user in Authentication → Users. The
+  synthetic login addresses (`<username>@chyrx.local`) can never receive mail.
+- **Login says "Wrong Minecraft username or password":** the username is mapped
+  to `<username>@chyrx.local` (lowercased) for Supabase Auth — check the
+  spelling and that the account was created with the same username.
+- **Player signed up but can't see their own profile:** their
+  `profiles.minecraft_uuid` is not linked yet — an admin sets it in the
+  `profiles` table (see step 3). The panel auto-creates the `profiles` row on
+  first login when it is missing.
 - **Admin sees no players / empty dashboard:** the relay isn't syncing yet, or
   the `players` table is empty. Check Supabase Table Editor → `players`.
 - **Actions stuck at `queued`:** the VPS relay isn't running or can't reach

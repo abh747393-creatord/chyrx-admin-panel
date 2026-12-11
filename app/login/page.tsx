@@ -1,5 +1,10 @@
-// Login: real Supabase Auth (email + password) when configured, otherwise
-// a clearly-labelled DEMO MODE login. Demo is never presented as real auth.
+// Login: real Supabase Auth (Minecraft username + password) when configured,
+// otherwise a clearly-labelled DEMO MODE login. Demo is never presented as
+// real auth.
+//
+// The username is mapped to a synthetic Supabase Auth email behind the
+// scenes (`<username>@chyrx.local` — see lib/auth.tsx); the password is the
+// Supabase Auth password. No email is ever asked for or shown.
 "use client";
 
 import { useEffect, useState } from "react";
@@ -7,12 +12,17 @@ import { useRouter } from "next/navigation";
 import { useAuth } from "@/lib/auth";
 import { isSupabaseConfigured } from "@/lib/supabase";
 
+type Mode = "signin" | "signup";
+
 export default function LoginPage() {
-  const { user, loading, demoMode, loginDemo, loginSupabase } = useAuth();
+  const { user, loading, demoMode, loginDemo, loginSupabase, signupSupabase } = useAuth();
   const router = useRouter();
-  const [email, setEmail] = useState("");
+  const [mode, setMode] = useState<Mode>("signin");
+  const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -22,14 +32,45 @@ export default function LoginPage() {
   if (loading) return <p className="muted center mt">Loading…</p>;
   if (user) return null;
 
-  async function handleLiveLogin(e: React.FormEvent) {
+  function switchMode(next: Mode) {
+    setMode(next);
+    setError(null);
+    setNotice(null);
+    setConfirmPassword("");
+  }
+
+  async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
+    setNotice(null);
+    if (mode === "signup" && password !== confirmPassword) {
+      setError("Passwords do not match.");
+      return;
+    }
     setBusy(true);
-    const err = await loginSupabase(email.trim(), password);
+    if (mode === "signin") {
+      const err = await loginSupabase(username, password);
+      setBusy(false);
+      if (err) setError(err);
+      else router.replace("/");
+      return;
+    }
+    const { error: err, needsConfirmation } = await signupSupabase(username, password);
     setBusy(false);
-    if (err) setError(err);
-    else router.replace("/");
+    if (err) {
+      setError(err);
+      return;
+    }
+    if (needsConfirmation) {
+      setNotice(
+        "Account created, but Supabase email confirmation is ON — the login address can't receive mail, " +
+          "so the account can't sign in yet. Turn OFF email confirmation in Supabase (Auth → Providers → Email) " +
+          "or confirm the user in Authentication → Users, then sign in.",
+      );
+      setMode("signin");
+      return;
+    }
+    router.replace("/");
   }
 
   return (
@@ -60,23 +101,80 @@ export default function LoginPage() {
           </>
         ) : (
           <>
-            <h2>Sign in</h2>
-            <form onSubmit={handleLiveLogin}>
+            <h2>{mode === "signin" ? "Sign in" : "Create account"}</h2>
+            <form onSubmit={handleSubmit}>
               <div className="field">
-                <label htmlFor="email">Email</label>
-                <input id="email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoComplete="email" />
+                <label htmlFor="username">Minecraft Username</label>
+                <input
+                  id="username"
+                  type="text"
+                  value={username}
+                  onChange={(e) => setUsername(e.target.value)}
+                  required
+                  autoComplete="username"
+                  placeholder="e.g. RockyXreal"
+                  maxLength={16}
+                />
               </div>
               <div className="field">
                 <label htmlFor="password">Password</label>
-                <input id="password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} required autoComplete="current-password" />
+                <input
+                  id="password"
+                  type="password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  required
+                  autoComplete={mode === "signin" ? "current-password" : "new-password"}
+                  minLength={6}
+                />
               </div>
+              {mode === "signup" && (
+                <div className="field">
+                  <label htmlFor="confirm-password">Confirm Password</label>
+                  <input
+                    id="confirm-password"
+                    type="password"
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    required
+                    autoComplete="new-password"
+                    minLength={6}
+                  />
+                </div>
+              )}
               {error && <p className="error">{error}</p>}
+              {notice && <p className="small center mt">{notice}</p>}
               <button className="btn-primary" type="submit" disabled={busy} style={{ width: "100%" }}>
-                {busy ? "Signing in…" : "Sign in"}
+                {busy
+                  ? mode === "signin"
+                    ? "Signing in…"
+                    : "Creating account…"
+                  : mode === "signin"
+                    ? "Sign in"
+                    : "Create account"}
               </button>
             </form>
             <p className="small muted center mt">
-              Accounts are created in Supabase Auth; roles live in the <code>profiles</code> table. See DEPLOY.md.
+              {mode === "signin" ? (
+                <>
+                  No account yet?{" "}
+                  <a href="#" onClick={(e) => { e.preventDefault(); switchMode("signup"); }}>
+                    Create one with your Minecraft username
+                  </a>
+                </>
+              ) : (
+                <>
+                  Already have an account?{" "}
+                  <a href="#" onClick={(e) => { e.preventDefault(); switchMode("signin"); }}>
+                    Back to sign in
+                  </a>
+                </>
+              )}
+            </p>
+            <p className="small muted center">
+              Login uses your Minecraft username and password. Accounts live in Supabase Auth and roles in the{" "}
+              <code>profiles</code> table. New accounts are normal players — only an admin can grant admin. See
+              DEPLOY.md.
             </p>
           </>
         )}

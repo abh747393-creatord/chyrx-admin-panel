@@ -140,6 +140,13 @@ create policy "profiles self read" on public.profiles
 drop policy if exists "profiles self update" on public.profiles;
 create policy "profiles self update" on public.profiles
   for update using (id = auth.uid());
+-- profiles: a newly signed-up user may create ONLY their own row, and only
+-- as a normal player. The role check is the security: nobody can grant
+-- themselves admin through signup — admins are set by SQL (see DEPLOY.md).
+-- The panel also auto-creates this row on first login when it is missing.
+drop policy if exists "profiles self insert" on public.profiles;
+create policy "profiles self insert" on public.profiles
+  for insert with check (id = auth.uid() and role = 'player');
 
 -- players: admins see all rows; a normal user sees only their own row
 -- (matched via profiles.minecraft_uuid).
