@@ -8,7 +8,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { getSupabase, isSupabaseConfigured } from "./supabase";
 import { useAuth } from "./auth";
 import { SAMPLE_DATA } from "./sample-data";
-import type { AdminActionType, PanelAccount, PanelData, Player, Role, ServerActionType, SessionUser } from "./types";
+import type { AdminActionType, PanelAccount, PanelData, Player, Role, ServerActionType, ServerLogs, SessionUser } from "./types";
 import { isOwnerRole } from "./types";
 import { showToast } from "./toast";
 
@@ -188,6 +188,21 @@ function mapServerRow(s: Record<string, unknown> | null, players: Player[]): Pan
     lastSync: String(s.updated_at ?? ""),
   };
 }
+/** Map a Supabase `server_logs` row to the panel's ServerLogs shape.
+ * Null when there is no row yet (the VPS sync has not written) — the
+ * /logs page shows an honest empty state then, never fake lines. A
+ * failed query is also null: the logs read must never break the
+ * players/server_status load. */
+function mapServerLogsRow(row: Record<string, unknown> | null): ServerLogs | null {
+  if (!row) return null;
+  const raw = String(row.lines ?? "");
+  return {
+    lines: raw ? raw.split("\n") : [],
+    lineCount: Number(row.line_count ?? 0),
+    updatedAt: String(row.updated_at ?? ""),
+  };
+}
+
 function applyActionToPlayer(p: Player, action: AdminActionType, details: Record<string, unknown>): Player {
   const next = { ...p };
   switch (action) {
@@ -529,13 +544,13 @@ export function DataProvider({ children }: { children: ReactNode }) {
         // honest state and do NOT query Supabase — no error, no toast.
         // load() re-runs when `user` changes, so login triggers the fetch.
         if (!user) {
-          setData({ server: OFFLINE_SERVER, players: [], social: SAMPLE_DATA.social, panelRoles: {}, panelAccounts: [] });
+          setData({ server: OFFLINE_SERVER, players: [], social: SAMPLE_DATA.social, panelRoles: {}, panelAccounts: [], serverLogs: null });
           if (!silent) setLoading(false);
           return;
         }
         const sb = getSupabase();
         if (sb) {
-          const [playersRes, serverRes, profilesRes] = await Promise.all([
+          const [playersRes, serverRes, profilesRes, logsRes] = await Promise.all([
             sb.from("players").select("*").order("name"),
             sb.from("server_status").select("*").eq("id", 1).maybeSingle(),
             // Panel roles (owner/admin/player) per Minecraft UUID + the
@@ -543,7 +558,19 @@ export function DataProvider({ children }: { children: ReactNode }) {
             // owner/admin read all rows. A failure here must NOT break
             // the players load — roles just show as unknown.
             sb.from("profiles").select("id, minecraft_name, minecraft_uuid, role"),
+            // Server logs (single row id = 1, last 300 lines of
+            // latest.log, written by the VPS sync). A failure here —
+            // e.g. the table not created on the live DB yet — must NOT
+            // break the players load: the /logs page just shows an
+            // honest empty state until the sync writes.
+            sb.from("server_logs").select("*").eq("id", 1).maybeSingle(),
           ]);
+          // RLS hides server_logs from non-admins (and the table may
+          // not exist yet on the live DB) — either way this is null and
+          // the page shows an empty state; it never blocks the load.
+          const serverLogs = !logsRes.error && logsRes.data
+            ? mapServerLogsRow(logsRes.data as Record<string, unknown>)
+            : null;
           if (!playersRes.error && playersRes.data) {
             const players = (playersRes.data as Record<string, unknown>[]).map(mapPlayerRow);
             const s = serverRes.data as Record<string, unknown> | null;
@@ -566,7 +593,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
               }
               panelAccounts.sort((a, b) => a.minecraftName.localeCompare(b.minecraftName));
             }
-            setData({ server: mapServerRow(s, players), players, social: SAMPLE_DATA.social, panelRoles, panelAccounts });
+            setData({ server: mapServerRow(s, players), players, social: SAMPLE_DATA.social, panelRoles, panelAccounts, serverLogs });
             // Source of truth for Recent Commands: refresh the history
             // from the Supabase rows so a stale localStorage copy can
             // never show "queued" for a finished command.
@@ -581,7 +608,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
           console.warn("Supabase players query failed:", playersRes.error?.message);
           if (!silent) showToast("Could not load live player data from Supabase — showing an empty list, not demo data.", "warn");
           const s = serverRes.data as Record<string, unknown> | null;
-          setData({ server: mapServerRow(s, []), players: [], social: SAMPLE_DATA.social, panelRoles: {}, panelAccounts: [] });
+          setData({ server: mapServerRow(s, []), players: [], social: SAMPLE_DATA.social, panelRoles: {}, panelAccounts: [], serverLogs });
           if (!silent) setLoading(false);
           return;
         }
@@ -616,7 +643,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
           role: panelRoles[p.uuid],
         }))
         .sort((a, b) => a.minecraftName.localeCompare(b.minecraftName));
-      setData({ ...demo, players, panelRoles, panelAccounts });
+      setData({ ...demo, players, panelRoles, panelAccounts, serverLogs: null });
     } finally {
       // Silent (Realtime-triggered) refetches must never flash the page's
       // loading state — they only refresh data that is already on screen.
@@ -697,6 +724,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       .channel("chyrx-live")
       .on("postgres_changes", { event: "*", schema: "public", table: "players" }, scheduleRefresh)
       .on("postgres_changes", { event: "*", schema: "public", table: "server_status" }, scheduleRefresh)
+      .on("postgres_changes", { event: "*", schema: "public", table: "server_logs" }, scheduleRefresh)
       .on("postgres_changes", { event: "*", schema: "public", table: "admin_actions" }, scheduleRefresh)
       .on("postgres_changes", { event: "*", schema: "public", table: "audit_log" }, scheduleRefresh)
       .on(

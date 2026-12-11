@@ -284,4 +284,7 @@ export const SAMPLE_DATA: PanelData = {
   // Demo accounts list — the store derives it from demo roles, so the
   // inline fallback is empty (RockyXreal becomes the demo Owner on load).
   panelAccounts: [],
+  // No server logs in demo mode — the /logs page shows an honest empty
+  // state there. Real logs only ever come from the VPS sync.
+  serverLogs: null,
 };

@@ -403,6 +403,7 @@ tbody tr { cursor: pointer; }
 .terminal .cmd { color: var(--cyan); }
 .terminal .out { color: #d1d5db; }
 .terminal .err { color: var(--red); }
+.terminal .warn { color: var(--amber); }
 .console-input-row { display: flex; gap: 8px; margin-top: 12px; }
 .console-input-row input { flex: 1; font-family: ui-monospace, Menlo, Consolas, monospace; }
 

@@ -253,6 +253,7 @@ const NAV_SECTIONS: { section: string; items: NavItem[] }[] = [
     items: [
       { href: "/players", label: "Players", icon: <Users size={18} />, adminOnly: true },
       { href: "/console", label: "Console", icon: <Terminal size={18} />, adminOnly: true },
+      { href: "/logs", label: "Server Logs", icon: <ScrollText size={18} />, adminOnly: true },
       { href: "/map", label: "Live Map", icon: <MapIcon size={18} />, adminOnly: true },
     ],
   },
@@ -281,6 +282,7 @@ const PAGE_TITLES: Record<string, { title: string; crumb: string }> = {
   "/dashboard": { title: "Dashboard", crumb: "Overview / Dashboard" },
   "/players": { title: "Players", crumb: "Server Management / Players" },
   "/console": { title: "Console", crumb: "Server Management / Console" },
+  "/logs": { title: "Server Logs", crumb: "Server Management / Server Logs" },
   "/map": { title: "Live Map", crumb: "Server Management / Live Map" },
   "/economy": { title: "Economy", crumb: "Economy / Economy" },
   "/leaderboards": { title: "Leaderboards", crumb: "Community / Leaderboards" },

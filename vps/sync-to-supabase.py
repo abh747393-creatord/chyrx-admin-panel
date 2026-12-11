@@ -175,6 +175,31 @@ def log_lines_since(marker_size):
     return data.decode(errors="replace").splitlines()
 
 
+def read_log_tail(n=300):
+    """Last n lines of latest.log, cheaply.
+
+    `tail -n` seeks from the end instead of reading the whole file
+    (latest.log can be many MB). Falls back to a direct read, then to
+    `sudo tail` (the sync usually runs as root, so the first try works).
+    Never raises — a failed tail returns [] and the caller logs it.
+    Used for the `server_logs` table (the /logs page)."""
+    log_path = MC / "logs" / "latest.log"
+    for cmd in (["tail", "-n", str(n), str(log_path)],
+                ["sudo", "tail", "-n", str(n), str(log_path)]):
+        try:
+            r = subprocess.run(cmd, capture_output=True,
+                               text=True, errors="replace")
+            if r.returncode == 0:
+                return r.stdout.splitlines()
+        except Exception:  # noqa: BLE001
+            continue
+    try:
+        return log_path.read_text(errors="replace").splitlines()[-n:]
+    except Exception as exc:  # noqa: BLE001
+        log(f"log tail read failed: {exc}")
+        return []
+
+
 def console_query(command, wait=2.5):
     """Send a command, return the new log lines it produced."""
     log_path = MC / "logs" / "latest.log"
@@ -814,6 +839,31 @@ def push_to_supabase(snapshot):
                 log(f"server_status upsert failed: HTTP {exc.code} {body}")
             raise
     log(f"Supabase server_status upsert: HTTP {status}")
+
+    # server_logs: last 300 lines of latest.log (single row id = 1).
+    # This upsert must NEVER break the sync: the table is created by
+    # supabase/schema.sql, and until that SQL is run on the live DB
+    # PostgREST 400s (table/column not found). Log a warning and carry
+    # on — players/server_status above already succeeded.
+    log_lines = read_log_tail(300)
+    log_row = {"id": 1, "lines": "\n".join(log_lines),
+               "line_count": len(log_lines),
+               "updated_at": datetime.now(timezone.utc).isoformat()}
+    try:
+        status, _ = sb_request("POST", "server_logs?on_conflict=id", [log_row])
+        log(f"Supabase server_logs upsert: HTTP {status} "
+            f"({len(log_lines)} lines)")
+    except urllib.error.HTTPError as exc:
+        body = ""
+        try:
+            body = exc.read().decode()[:200]
+        except Exception:  # noqa: BLE001
+            body = ""
+        log("server_logs upsert skipped — table not on live DB yet "
+            "(run the server_logs block in supabase/schema.sql): "
+            f"HTTP {exc.code} {body}")
+    except Exception as exc:  # noqa: BLE001
+        log(f"server_logs upsert failed (non-fatal): {exc}")
 
 
 def acquire_lock():

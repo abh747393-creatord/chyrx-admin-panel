@@ -80,10 +80,23 @@ export interface PanelAccount {
   role: Role;
 }
 
+/** The last 300 lines of the server log, upserted by the VPS sync into
+ * the `server_logs` table (single row id = 1). Null until the sync has
+ * written at least once — the /logs page shows an honest empty state
+ * then, never fabricated lines. */
+export interface ServerLogs {
+  lines: string[];
+  lineCount: number;
+  updatedAt: string;
+}
+
 export interface PanelData {
   server: ServerInfo;
   players: Player[];
   social: SocialInfo;
+  /** Last 300 lines of latest.log (Admin/Owner only). Null in demo mode
+   * and until the VPS sync has written its first server_logs row. */
+  serverLogs: ServerLogs | null;
   /** Panel role per Minecraft UUID (from `profiles`, keyed by
    * minecraft_uuid). Admins/owner see all rows. Empty in demo mode
    * except the demo owner's own entry. */

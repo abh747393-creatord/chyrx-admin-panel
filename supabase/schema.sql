@@ -78,6 +78,20 @@ create table if not exists public.server_status (
 -- databases too (safe to re-run).
 alter table public.server_status add column if not exists seed text not null default '';
 
+-- -------------------------------------------------------------- server_logs
+-- Single row (id = 1), upserted by the VPS sync relay every minute:
+-- the last 300 lines of /opt/minecraft/logs/latest.log. Added 2026-12-11
+-- for the /logs page (Admin/Owner only). The panel never writes here —
+-- only the sync (service role) does. If the sync runs before this SQL
+-- is applied on the live DB, its server_logs upsert 400s and it logs a
+-- warning and carries on (same pattern as the seed-column fallback).
+create table if not exists public.server_logs (
+  id int primary key,
+  lines text not null default '',
+  line_count int not null default 0,
+  updated_at timestamptz not null default now()
+);
+
 -- --------------------------------------------------------- console_commands
 -- Panel inserts rows (status 'queued'); the VPS relay executes them on the
 -- server console and writes back status 'done'/'failed' + output.
@@ -124,6 +138,7 @@ create table if not exists public.audit_log (
 alter table public.profiles enable row level security;
 alter table public.players enable row level security;
 alter table public.server_status enable row level security;
+alter table public.server_logs enable row level security;
 alter table public.console_commands enable row level security;
 alter table public.admin_actions enable row level security;
 alter table public.audit_log enable row level security;
@@ -231,6 +246,14 @@ drop policy if exists "server_status read" on public.server_status;
 create policy "server_status read" on public.server_status
   for select using (auth.uid() is not null);
 
+-- server_logs: Admins (and the Owner) only — the log can contain
+-- player IPs, command details and plugin internals. The VPS sync
+-- writes with the service role key (bypasses RLS); the panel client
+-- never inserts/updates this table.
+drop policy if exists "server_logs admin read" on public.server_logs;
+create policy "server_logs admin read" on public.server_logs
+  for select using (public.is_admin());
+
 -- console_commands: admins insert + read; relay (service role) bypasses RLS.
 drop policy if exists "console admin insert" on public.console_commands;
 create policy "console admin insert" on public.console_commands
@@ -265,6 +288,7 @@ create policy "audit insert" on public.audit_log
 grant select, insert, update on public.profiles to authenticated;
 grant select on public.players to authenticated;
 grant select on public.server_status to authenticated;
+grant select on public.server_logs to authenticated;
 grant select, insert on public.console_commands to authenticated;
 grant select, insert on public.admin_actions to authenticated;
 grant select, insert on public.audit_log to authenticated;
@@ -272,6 +296,12 @@ grant select, insert on public.audit_log to authenticated;
 -- Seed the single server_status row so the dashboard never reads null.
 insert into public.server_status (id, online, version, motd)
 values (1, false, 'Purpur 26.3', 'Welcome to Chyrx — Java + Bedrock crossplay SMP')
+on conflict (id) do nothing;
+
+-- Seed the single server_logs row so the /logs page never reads null
+-- (it shows an honest "no log data yet" state until the sync writes).
+insert into public.server_logs (id, lines, line_count)
+values (1, '', 0)
 on conflict (id) do nothing;
 
 -- Supabase Realtime: the panel subscribes to postgres_changes on every
@@ -283,6 +313,7 @@ on conflict (id) do nothing;
 -- tables already in the publication.
 alter publication supabase_realtime add table public.players;
 alter publication supabase_realtime add table public.server_status;
+alter publication supabase_realtime add table public.server_logs;
 alter publication supabase_realtime add table public.console_commands;
 alter publication supabase_realtime add table public.admin_actions;
 alter publication supabase_realtime add table public.audit_log;
