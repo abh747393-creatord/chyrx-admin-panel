@@ -386,23 +386,44 @@ function simulateConsole(command: string, data: PanelData | null): string {
  * actually completed in 11s, but the local entry was saved as "queued"
  * and never reconciled after the tab reloaded — Realtime only fires on
  * NEW changes, and the 60s send poll had already given up. Loading the
- * history now re-checks every queued row id against the live table. */
+ * history now re-checks every queued row id against the live table.
+ *
+ * Hardening (2026-12-11, second pass): the first version still left the
+ * 11:20 entry "queued" after reload. Its blind spots were (a) a queued
+ * entry with NO row id was filtered out of the check entirely and could
+ * never be resolved, and (b) a failed Supabase query returned the
+ * entries untouched, so a transient failure left the stale entry on
+ * screen forever. Both are fixed here: no-id queued entries are expired
+ * outright (the live send flow always sets an id, so one can never be a
+ * legitimate in-flight command), and a failed query now expires old
+ * queued entries locally instead of returning them unchanged. The
+ * authoritative fix is refreshConsoleHistoryFromSupabase, which renders
+ * Recent Commands from the Supabase rows themselves on every load. */
 const CONSOLE_STALE_MS = 10 * 60 * 1000;
 
 async function reconcileConsoleHistory(entries: ConsoleEntry[]): Promise<ConsoleEntry[]> {
-  const queued = entries.filter((e) => e.status === "queued" && e.id);
-  if (queued.length === 0) return entries;
   const now = Date.now();
   const expire = (e: ConsoleEntry): ConsoleEntry => ({
     ...e,
     status: "blocked",
     output: "Expired — no result from the relay after 10 minutes. The command may still have run; check the server console.",
   });
+  const isStale = (e: ConsoleEntry) => {
+    const t = new Date(e.at).getTime();
+    return Number.isNaN(t) || now - t > CONSOLE_STALE_MS;
+  };
+  // A queued entry with no row id can never be matched to a Supabase
+  // row — expire it outright instead of leaving it "queued" forever.
+  const withoutOrphans = entries.map((e) =>
+    e.status === "queued" && !e.id ? expire(e) : e,
+  );
+  const queued = withoutOrphans.filter((e) => e.status === "queued" && e.id);
+  if (queued.length === 0) return withoutOrphans;
   const sb = getSupabase();
   if (!sb) {
     // Demo mode (no Supabase): expire old queued entries locally.
-    return entries.map((e) =>
-      e.status === "queued" && now - new Date(e.at).getTime() > CONSOLE_STALE_MS ? expire(e) : e,
+    return withoutOrphans.map((e) =>
+      e.status === "queued" && isStale(e) ? expire(e) : e,
     );
   }
   try {
@@ -414,7 +435,7 @@ async function reconcileConsoleHistory(entries: ConsoleEntry[]): Promise<Console
     const byId = new Map(
       ((rows as Record<string, unknown>[] | null) ?? []).map((r) => [String(r.id), r]),
     );
-    return entries.map((e) => {
+    return withoutOrphans.map((e) => {
       if (e.status !== "queued" || !e.id) return e;
       const row = byId.get(e.id);
       if (row) {
@@ -427,12 +448,30 @@ async function reconcileConsoleHistory(entries: ConsoleEntry[]): Promise<Console
         }
       }
       // Still queued (or the row is gone): expire if older than 10 min.
-      if (now - new Date(e.at).getTime() > CONSOLE_STALE_MS) return expire(e);
+      if (isStale(e)) return expire(e);
       return e;
     });
   } catch {
-    return entries;
+    // A failed lookup must not leave a hours-old "queued" entry on
+    // screen: expire old queued entries locally; the next load (or the
+    // Supabase-rows refresh) corrects the status from the live table.
+    return withoutOrphans.map((e) =>
+      e.status === "queued" && isStale(e) ? expire(e) : e,
+    );
   }
+}
+
+/** Map a Supabase console_commands row to a history entry. DB status
+ * "running" is an in-flight command, shown as "queued". */
+function mapConsoleRow(row: Record<string, unknown>): ConsoleEntry {
+  const status = String(row.status ?? "");
+  return {
+    id: String(row.id),
+    command: String(row.command ?? ""),
+    output: String(row.output ?? "(no output)"),
+    at: String(row.completed_at ?? row.created_at ?? new Date().toISOString()),
+    status: status === "done" ? "done" : status === "failed" ? "blocked" : "queued",
+  };
 }
 
 export function DataProvider({ children }: { children: ReactNode }) {
@@ -446,6 +485,41 @@ export function DataProvider({ children }: { children: ReactNode }) {
   // `players` table to anonymous users, so an unauthenticated fetch only
   // produces a 403 and a confusing toast on the login page.
   const { user } = useAuth();
+
+  /** Render Recent Commands from the Supabase rows themselves (2026-12-11,
+   * second pass on the stuck 11:20 "list"): the row is the source of
+   * truth for status/output, so a stale localStorage copy can never show
+   * "queued" for a command that already finished. Runs on every live
+   * load (including the 60s silent poll) and on mount. Local-only entries
+   * (demo / blocked / dangerous-command entries, which never had a row)
+   * are kept — they have no id. On any fetch failure the existing
+   * history is left untouched. */
+  const refreshConsoleHistoryFromSupabase = useCallback(async () => {
+    if (!user) return;
+    const sb = getSupabase();
+    if (!sb) return;
+    try {
+      const { data: rows, error } = await sb
+        .from("console_commands")
+        .select("id, command, status, output, created_at, completed_at")
+        .order("created_at", { ascending: false })
+        .limit(30);
+      if (error || !rows) return;
+      const rowEntries = (rows as Record<string, unknown>[]).map(mapConsoleRow);
+      setConsoleHistory((prev) => {
+        const localOnly = prev.filter((e) => !e.id);
+        const merged = [...rowEntries, ...localOnly].slice(0, 30);
+        try {
+          localStorage.setItem(CONSOLE_HISTORY_KEY, JSON.stringify(merged));
+        } catch {
+          // ignore
+        }
+        return merged;
+      });
+    } catch {
+      // keep the existing (localStorage) history on failure
+    }
+  }, [user]);
 
   const load = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
@@ -493,6 +567,10 @@ export function DataProvider({ children }: { children: ReactNode }) {
               panelAccounts.sort((a, b) => a.minecraftName.localeCompare(b.minecraftName));
             }
             setData({ server: mapServerRow(s, players), players, social: SAMPLE_DATA.social, panelRoles, panelAccounts });
+            // Source of truth for Recent Commands: refresh the history
+            // from the Supabase rows so a stale localStorage copy can
+            // never show "queued" for a finished command.
+            void refreshConsoleHistoryFromSupabase();
             if (!silent) setLoading(false);
             return;
           }
@@ -544,7 +622,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       // loading state — they only refresh data that is already on screen.
       if (!silent) setLoading(false);
     }
-  }, [user]);
+  }, [user, refreshConsoleHistoryFromSupabase]);
 
   useEffect(() => {
     void load();
@@ -566,11 +644,14 @@ export function DataProvider({ children }: { children: ReactNode }) {
             }
           }
         });
+        // Authoritative refresh: replace the history with the Supabase
+        // rows so the status shown is the row's real status.
+        void refreshConsoleHistoryFromSupabase();
       }
     } catch {
       // ignore
     }
-  }, [load]);
+  }, [load, refreshConsoleHistoryFromSupabase]);
 
   // Push one console-history entry (used by the Realtime handler below
   // and by sendConsoleCommand). An entry carrying a Supabase row id
