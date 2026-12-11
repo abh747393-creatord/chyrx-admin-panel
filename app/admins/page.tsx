@@ -10,7 +10,8 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import { ConfirmModal, RequireAuth } from "@/components/ui";
+import { ShieldCheck } from "lucide-react";
+import { ConfirmModal, PageHead, RequireAuth } from "@/components/ui";
 import { useAuth } from "@/lib/auth";
 import { useData } from "@/lib/store";
 import { shortUuid } from "@/lib/types";
@@ -60,14 +61,10 @@ export default function AdminsPage() {
 
   return (
     <RequireAuth ownerOnly>
-      <div className="page-head">
-        <h1>Admins</h1>
-      </div>
-      <p className="muted">
-        Only the Owner can manage admin access. There is no self-signup — you create each admin account here, and
-        the new admin logs in with their Minecraft username and the password you set. Share the password with them
-        securely, outside the panel.
-      </p>
+      <PageHead
+        title="Admins"
+        sub="Only the Owner can manage admin access. There is no self-signup — you create each admin account here, and the new admin logs in with their Minecraft username and the password you set."
+      />
 
       <div className="card">
         <h2 style={{ marginTop: 0 }}>Add Admin</h2>
@@ -114,6 +111,9 @@ export default function AdminsPage() {
             {busy ? "Creating admin…" : "Create Admin"}
           </button>
         </form>
+        <p className="small muted mt" style={{ marginBottom: 0 }}>
+          Share the password with the new admin securely, outside the panel.
+        </p>
       </div>
 
       <div className="card mt">
@@ -123,81 +123,83 @@ export default function AdminsPage() {
         ) : accounts.length === 0 ? (
           <p className="muted">No admin accounts yet.</p>
         ) : (
-          <table className="table">
-            <thead>
-              <tr>
-                <th>Minecraft Username</th>
-                <th>Panel Role</th>
-                <th>Linked Player</th>
-                <th>Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {accounts.map((a) => {
-                const isSelf = user?.id === a.id;
-                return (
-                  <tr key={a.id}>
-                    <td>
-                      {a.minecraftUuid ? (
-                        <Link href={`/players/${a.minecraftUuid}`}>{a.minecraftName}</Link>
-                      ) : (
-                        <strong>{a.minecraftName}</strong>
-                      )}
-                      {isSelf && <span className="small muted"> (you)</span>}
-                    </td>
-                    <td>
-                      <span className={`badge ${a.role === "owner" ? "badge-red" : a.role === "admin" ? "badge-aqua" : "badge-grey"}`}>
-                        {a.role === "owner" ? "Owner" : a.role === "admin" ? "Admin" : "Revoked (no login)"}
-                      </span>
-                    </td>
-                    <td className="small muted">
-                      {a.minecraftUuid ? shortUuid(a.minecraftUuid) : "Not linked to a player yet"}
-                    </td>
-                    <td>
-                      {a.role === "owner" ? (
-                        <span className="small muted">Owner — cannot be changed</span>
-                      ) : a.role === "admin" ? (
-                        <button
-                          className="btn-danger"
-                          disabled={busy}
-                          onClick={() =>
-                            setPending({
-                              title: "Remove Admin",
-                              message: `Remove admin access from ${a.minecraftName}? They will no longer be able to log in.`,
-                              confirmLabel: "Remove Admin",
-                              danger: true,
-                              run: () => {
-                                if (user) void setPanelRole(user, { uuid: a.minecraftUuid ?? "", name: a.minecraftName, accountId: a.id }, "player");
-                              },
-                            })
-                          }
-                        >
-                          Remove Admin
-                        </button>
-                      ) : (
-                        <button
-                          className="btn-primary"
-                          disabled={busy}
-                          onClick={() =>
-                            setPending({
-                              title: "Make Admin",
-                              message: `Give ${a.minecraftName} admin panel access? They will be able to log in and manage players, use the console and run admin actions.`,
-                              confirmLabel: "Make Admin",
-                              run: () => {
-                                if (user) void setPanelRole(user, { uuid: a.minecraftUuid ?? "", name: a.minecraftName, accountId: a.id }, "admin");
-                              },
-                            })
-                          }
-                        >
-                          Make Admin
-                        </button>
-                      )}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Minecraft Username</th>
+                  <th>Panel Role</th>
+                  <th>Linked Player</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {accounts.map((a) => {
+                  const isSelf = user?.id === a.id;
+                  return (
+                    <tr key={a.id}>
+                      <td>
+                        {a.minecraftUuid ? (
+                          <Link href={`/players/${a.minecraftUuid}`}>{a.minecraftName}</Link>
+                        ) : (
+                          <strong>{a.minecraftName}</strong>
+                        )}
+                        {isSelf && <span className="small muted"> (you)</span>}
+                      </td>
+                      <td>
+                        <span className={`badge ${a.role === "owner" ? "badge-red" : a.role === "admin" ? "badge-violet" : "badge-grey"}`}>
+                          {a.role === "owner" ? "Owner" : a.role === "admin" ? "Admin" : "Revoked (no login)"}
+                        </span>
+                      </td>
+                      <td className="small muted">
+                        {a.minecraftUuid ? shortUuid(a.minecraftUuid) : "Not linked to a player yet"}
+                      </td>
+                      <td>
+                        {a.role === "owner" ? (
+                          <span className="small muted">Owner — cannot be changed</span>
+                        ) : a.role === "admin" ? (
+                          <button
+                            className="btn-danger"
+                            disabled={busy}
+                            onClick={() =>
+                              setPending({
+                                title: "Remove Admin",
+                                message: `Remove admin access from ${a.minecraftName}? They will no longer be able to log in.`,
+                                confirmLabel: "Remove Admin",
+                                danger: true,
+                                run: () => {
+                                  if (user) void setPanelRole(user, { uuid: a.minecraftUuid ?? "", name: a.minecraftName, accountId: a.id }, "player");
+                                },
+                              })
+                            }
+                          >
+                            Remove Admin
+                          </button>
+                        ) : (
+                          <button
+                            className="btn-primary"
+                            disabled={busy}
+                            onClick={() =>
+                              setPending({
+                                title: "Make Admin",
+                                message: `Give ${a.minecraftName} admin panel access? They will be able to log in and manage players, use the console and run admin actions.`,
+                                confirmLabel: "Make Admin",
+                                run: () => {
+                                  if (user) void setPanelRole(user, { uuid: a.minecraftUuid ?? "", name: a.minecraftName, accountId: a.id }, "admin");
+                                },
+                              })
+                            }
+                          >
+                            Make Admin
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
         )}
         <p className="small muted">
           A revoked admin (role “player”) is refused at login with “Access denied — only admins can log in” — even

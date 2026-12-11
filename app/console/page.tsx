@@ -6,24 +6,20 @@
 // dropdown suggests matching commands, subcommands, player names (live,
 // online first) and common item ids. Tab / Enter / click completes the
 // current word — completing NEVER sends the command; the admin still
-// presses Send. Blocked dangerous commands (stop, restart, reload, op,
-// deop, ban, …) are never suggested, so a suggestion can't bypass the
-// block. Works with or without a leading "/" — the panel strips it
-// before the dangerous check and before sending.
+// presses Send. Blocked dangerous commands are never suggested.
 "use client";
 
 import { useMemo, useRef, useState } from "react";
-import { RequireAuth } from "@/components/ui";
+import { Send, Trash2 } from "lucide-react";
+import { PageHead, RequireAuth } from "@/components/ui";
 import { useAuth } from "@/lib/auth";
 import { useData, type ConsoleEntry } from "@/lib/store";
 import { completeWord, getSuggestions } from "@/lib/console-suggest";
 
-// Safe quick commands shown as hint text + buttons. Dangerous commands
-// (stop, restart, reload, op, deop, ban, …) are never listed here.
 const SAFE_COMMANDS = ["list", "tps", "say", "time set day", "weather clear", "save-all"];
 
 export default function ConsolePage() {
-  const { user } = useAuth();
+  const { user, demoMode } = useAuth();
   const { sendConsoleCommand, consoleHistory, data } = useData();
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
@@ -42,7 +38,7 @@ export default function ConsolePage() {
   function complete(s: string) {
     setInput(completeWord(input, s));
     setSel(0);
-    setOpen(true); // keep open — suggestions for the next word appear
+    setOpen(true);
     inputRef.current?.focus();
   }
 
@@ -65,7 +61,6 @@ export default function ConsolePage() {
       return;
     }
     if (e.key === "Enter" && showDropdown) {
-      // Complete the highlighted suggestion instead of sending.
       e.preventDefault();
       complete(suggestions[sel] ?? suggestions[0]);
       return;
@@ -91,20 +86,35 @@ export default function ConsolePage() {
 
   return (
     <RequireAuth adminOnly>
-      <div className="page-head">
-        <h1>Console</h1>
-        <span className="badge badge-red">ADMIN ONLY</span>
-      </div>
+      <PageHead
+        title="Console"
+        sub="Commands run on the live server through the VPS relay."
+        actions={<span className="badge badge-red">ADMIN ONLY</span>}
+      />
 
       <div className="banner">
         Commands are queued in Supabase (<code>console_commands</code>) and executed by the VPS relay — the panel
-        never talks to the Minecraft server directly. In demo mode responses are <strong>simulated</strong> and the
-        panel is <strong>not connected to the live server</strong>. Dangerous commands (stop, restart, op, ban, …)
-        are blocked here — use the VPS console for those.
+        never talks to the Minecraft server directly.{" "}
+        {demoMode ? (
+          <>
+            In demo mode responses are <strong>simulated</strong> and the panel is <strong>not connected to the
+            live server</strong>.
+          </>
+        ) : (
+          <>
+            Live mode — commands run on the real server and results return in a few seconds.
+          </>
+        )}{" "}
+        Dangerous commands (stop, restart, op, ban, …) are blocked here — use the VPS console for those.
       </div>
 
       <div className="card">
-        <h2>Live Console</h2>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12 }}>
+          <h2 style={{ margin: 0 }}>Live Console</h2>
+          <button className="btn-ghost btn-sm" onClick={() => setLog([])} disabled={log.length === 0} style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+            <Trash2 size={14} /> Clear
+          </button>
+        </div>
         <div className="terminal" ref={logRef}>
           <div className="out">
             Chyrx console — {data?.server.name ?? "Chyrx"} ({data?.server.version ?? "Purpur 26.3"})
@@ -145,8 +155,6 @@ export default function ConsolePage() {
                     aria-selected={i === sel}
                     className={i === sel ? "active" : ""}
                     onMouseDown={(e) => {
-                      // preventDefault keeps focus in the input (no blur
-                      // before the click registers).
                       e.preventDefault();
                       complete(s);
                     }}
@@ -159,8 +167,8 @@ export default function ConsolePage() {
               </ul>
             )}
           </div>
-          <button className="btn-primary" type="submit" disabled={busy || !input.trim()}>
-            Send
+          <button className="btn-primary" type="submit" disabled={busy || !input.trim()} style={{ display: "inline-flex", alignItems: "center", gap: 7 }}>
+            <Send size={15} /> Send
           </button>
         </form>
         <div className="mt" style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
@@ -186,34 +194,36 @@ export default function ConsolePage() {
         {consoleHistory.length === 0 ? (
           <p className="muted">No commands yet this session.</p>
         ) : (
-          <table>
-            <thead>
-              <tr>
-                <th>Command</th>
-                <th>Status</th>
-                <th>Output</th>
-                <th>When</th>
-              </tr>
-            </thead>
-            <tbody>
-              {consoleHistory.map((h, i) => (
-                <tr key={i} style={{ cursor: "default" }}>
-                  <td>
-                    <code>{h.command}</code>
-                  </td>
-                  <td>
-                    <span className={`badge ${h.status === "done" ? "badge-green" : h.status === "blocked" ? "badge-red" : "badge"}`}>
-                      {h.status}
-                    </span>
-                  </td>
-                  <td className="small" style={{ maxWidth: 420, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                    {h.output}
-                  </td>
-                  <td className="small">{new Date(h.at).toLocaleString()}</td>
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Command</th>
+                  <th>Status</th>
+                  <th>Output</th>
+                  <th>When</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {consoleHistory.map((h, i) => (
+                  <tr key={i} style={{ cursor: "default" }}>
+                    <td>
+                      <code>{h.command}</code>
+                    </td>
+                    <td>
+                      <span className={`badge ${h.status === "done" ? "badge-green" : h.status === "blocked" ? "badge-red" : "badge"}`}>
+                        {h.status}
+                      </span>
+                    </td>
+                    <td className="small" style={{ maxWidth: 420, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                      {h.output}
+                    </td>
+                    <td className="small">{new Date(h.at).toLocaleString()}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
       </div>
     </RequireAuth>

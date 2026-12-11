@@ -1,12 +1,21 @@
 // Player detail: full profile, inventory + ender chest grids, and admin
 // edit controls (admin only). Every edit is queued via admin_actions in
 // live mode, or applied locally + labelled QUEUED in demo mode.
+//
+// CRASH FIX (2026-12-11): every hook in this component lives ABOVE the
+// early returns (loading / player-not-found). A hook declared after a
+// conditional return changes the hook count between renders and crashes
+// React ("Rendered more hooks than during the previous render") on a
+// fresh load / hard refresh of this page — while client-side navigation
+// (data already loaded) worked fine, which is exactly the reported
+// symptom. Do NOT move a hook below a return in this file.
 "use client";
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { ConfirmModal, PlayerAvatar, RankBadge, RequireAuth, OnlineDot } from "@/components/ui";
+import { RefreshCw } from "lucide-react";
+import { ConfirmModal, PageHead, PlayerAvatar, RankBadge, RequireAuth, OnlineDot } from "@/components/ui";
 import { useAuth } from "@/lib/auth";
 import { useData } from "@/lib/store";
 import { showToast } from "@/lib/toast";
@@ -14,16 +23,9 @@ import { RANK_GROUPS, formatBalance, isAdminRole, isOwnerRole, rankLabel, type A
 
 // Item icons: LOCAL textures first (public/items/, served by Vercel from
 // the same origin — fast), then the mcasset.cloud CDN, then the text name.
-// The CDN is slow from Rocky's location and some items never load there,
-// so common items must load locally; the CDN fallback covers items not
-// (yet) bundled. Most items live in textures/item/, blocks in
-// textures/block/; the <img> tries each source in order and falls back to
-// the text name when none exists (custom/unknown items).
 const LOCAL_BASE = "/items";
 const MCASSET_BASE = "https://assets.mcasset.cloud/1.21.11/assets/minecraft/textures";
 
-// A few items have no texture named after the item id: stairs/fences reuse
-// their material texture, grass block only has side/top textures.
 const ITEM_TEXTURE_OVERRIDES: Record<string, string> = {
   grass_block: "block/grass_block_side.png",
   quartz_stairs: "block/quartz_block_side.png",
@@ -33,8 +35,6 @@ const ITEM_TEXTURE_OVERRIDES: Record<string, string> = {
   jungle_fence: "block/jungle_planks.png",
   rose_bush: "block/rose_bush_top.png",
   pointed_dripstone: "block/pointed_dripstone_down_tip.png",
-  // oak_wood (bark on all sides) has no texture of its own on the CDN —
-  // the log side texture is the right visual.
   oak_wood: "block/oak_log.png",
 };
 
@@ -42,19 +42,11 @@ function itemTextureUrls(id: string): string[] {
   const name = id.replace(/^minecraft:/, "");
   const urls: string[] = [];
   const override = ITEM_TEXTURE_OVERRIDES[name];
-  // Local first: override target, cushion wool proxy, item/, block/.
   if (override) urls.push(`${LOCAL_BASE}/${override}`);
-  // Custom cushion items (e.g. minecraft:black_cushion) have no vanilla
-  // texture — a wool block of the same colour is the closest visual proxy
-  // (verified 2026-12-11: block/black_wool.png is a real 16x16 PNG).
-  // Generic rule so any colour works: <colour>_cushion →
-  // block/<colour>_wool.png. If the wool texture ever 404s, the <img>
-  // onError chain still falls through to the text name.
   const cushion = /^([a-z_]+)_cushion$/.exec(name);
   if (cushion) urls.push(`${LOCAL_BASE}/block/${cushion[1]}_wool.png`);
   urls.push(`${LOCAL_BASE}/item/${name}.png`);
   urls.push(`${LOCAL_BASE}/block/${name}.png`);
-  // CDN fallback (same order) for items not bundled locally.
   if (override) urls.push(`${MCASSET_BASE}/${override}`);
   if (cushion) urls.push(`${MCASSET_BASE}/block/${cushion[1]}_wool.png`);
   urls.push(`${MCASSET_BASE}/item/${name}.png`);
@@ -107,7 +99,6 @@ function ItemCell({ item, onRemove }: { item: InventoryItem | null; onRemove?: (
 
 function InventoryGrid({ title, items, slots, onRemoveItem }: { title: string; items: InventoryItem[]; slots: number; onRemoveItem?: (item: InventoryItem) => void }) {
   const bySlot = new Map(items.map((i) => [i.slot, i]));
-  // Inventory slots are 0..35, armor 100..103, ender chest 0..26.
   const base = slots === 36 ? 0 : slots === 4 ? 100 : 0;
   return (
     <div>
@@ -127,6 +118,7 @@ export default function PlayerDetailPage() {
   const { user } = useAuth();
   const { data, loading, refresh, setPanelRole, submitAdminAction } = useData();
 
+  // --- ALL hooks above the early returns (see crash-fix note at top). ---
   const [balanceInput, setBalanceInput] = useState("");
   const [balanceMode, setBalanceMode] = useState<"set" | "give" | "take">("set");
   const [rankInput, setRankInput] = useState("");
@@ -136,30 +128,26 @@ export default function PlayerDetailPage() {
   const [itemId, setItemId] = useState("minecraft:diamond");
   const [itemCount, setItemCount] = useState("1");
   const [busy, setBusy] = useState(false);
-  // Optional messages shown to the player at the same time as the action:
-  // kick/ban reason (shown on the disconnect / rejoin screen) and a
-  // message sent with a given item (/tell right after the /give).
   const [kickMessage, setKickMessage] = useState("");
   const [banMessage, setBanMessage] = useState("");
   const [giveMessage, setGiveMessage] = useState("");
   const [refreshing, setRefreshing] = useState(false);
   const [refreshedAt, setRefreshedAt] = useState<string | null>(null);
 
-  async function onRefresh() {
-    setRefreshing(true);
-    try {
-      await refresh();
-      setRefreshedAt(new Date().toLocaleTimeString());
-    } finally {
-      setRefreshing(false);
-    }
+  interface PendingConfirm {
+    title: string;
+    message: string;
+    confirmLabel: string;
+    danger?: boolean;
+    action?: AdminActionType;
+    details?: Record<string, unknown>;
+    run?: () => void | Promise<void>;
   }
+  const [pending, setPending] = useState<PendingConfirm | null>(null);
 
   const player = data?.players.find((p) => p.uuid === uuid) ?? null;
   const isAdmin = isAdminRole(user?.role);
   const isOwner = isOwnerRole(user?.role);
-  /** This player's panel role (owner/admin/player), or undefined when
-   * they have no panel account yet. */
   const panelRole = player ? data?.panelRoles[player.uuid] : undefined;
 
   useEffect(() => {
@@ -172,18 +160,30 @@ export default function PlayerDetailPage() {
     }
   }, [player]);
 
+  async function onRefresh() {
+    setRefreshing(true);
+    try {
+      await refresh();
+      setRefreshedAt(new Date().toLocaleTimeString());
+    } finally {
+      setRefreshing(false);
+    }
+  }
+
+  // --- Early returns (after ALL hooks). ---
   if (loading || !data) {
     return (
       <RequireAuth adminOnly>
-        <p className="muted">Loading player…</p>
+        <PageHead title="Player" sub="Loading player…" />
+        <div className="card"><div className="skeleton" style={{ height: 24 }}>&nbsp;</div><div className="skeleton mt" style={{ height: 24 }}>&nbsp;</div></div>
       </RequireAuth>
     );
   }
   if (!player) {
     return (
       <RequireAuth adminOnly>
-        <h1>Player not found</h1>
-        <p className="muted">No player with UUID {uuid} in the current data.</p>
+        <PageHead title="Player not found" sub={`No player with UUID ${uuid} in the current data.`} />
+        <p><Link href="/players">← Back to Players</Link></p>
       </RequireAuth>
     );
   }
@@ -200,29 +200,11 @@ export default function PlayerDetailPage() {
     }
   }
 
-  // Pending confirmation for a destructive / money-changing admin action.
-  // Shown in the styled ConfirmModal (never the browser's window.confirm).
-  // Confirm runs the stored action; Cancel clears it and does nothing.
-  interface PendingConfirm {
-    title: string;
-    message: string;
-    confirmLabel: string;
-    danger?: boolean;
-    // Either an in-game admin_action (action + details) or a direct
-    // callback (run) — e.g. a panel-role change, which writes to the
-    // profiles table instead of going through the relay.
-    action?: AdminActionType;
-    details?: Record<string, unknown>;
-    run?: () => void | Promise<void>;
-  }
-  const [pending, setPending] = useState<PendingConfirm | null>(null);
   const askConfirm = (p: PendingConfirm) => setPending(p);
   const confirmPending = () => {
     if (!pending) return;
     const p = pending;
     setPending(null);
-    // The message was captured in the action details — clear the input so
-    // the next kick/ban/give starts clean and can't reuse stale text.
     if (p.action === "kick") setKickMessage("");
     if (p.action === "ban") setBanMessage("");
     if (p.action === "give_item") setGiveMessage("");
@@ -232,20 +214,33 @@ export default function PlayerDetailPage() {
 
   return (
     <RequireAuth adminOnly>
-      <div className="page-head">
-        <h1>
-          <span style={{ display: "inline-flex", alignItems: "center", gap: 12 }}>
-            <PlayerAvatar uuid={player.uuid} name={player.name} size={48} />
-            {player.name}
+      <PageHead
+        title={player.name}
+        sub={
+          <span style={{ display: "inline-flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+            <RankBadge group={player.group} /> <OnlineDot online={player.online} />
+            <span className="muted small"><code>{player.uuid}</code></span>
           </span>
-        </h1>
-        <span style={{ display: "flex", alignItems: "center", gap: 10 }}>
-          <RankBadge group={player.group} /> <OnlineDot online={player.online} />
-          <button className="btn-primary" onClick={onRefresh} disabled={refreshing || loading}>
-            {refreshing ? "Refreshing…" : "⟳ Refresh"}
-          </button>
-          {refreshedAt ? <span className="muted small">Updated {refreshedAt}</span> : null}
-        </span>
+        }
+        actions={
+          <>
+            <button className="btn-primary" onClick={onRefresh} disabled={refreshing || loading}>
+              <RefreshCw size={15} style={{ verticalAlign: "-2px", marginRight: 6 }} />
+              {refreshing ? "Refreshing…" : "Refresh"}
+            </button>
+            {refreshedAt ? <span className="muted small">Updated {refreshedAt}</span> : null}
+          </>
+        }
+      />
+
+      <div style={{ display: "flex", alignItems: "center", gap: 14, marginBottom: 20 }}>
+        <PlayerAvatar uuid={player.uuid} name={player.name} size={56} />
+        <div>
+          <div style={{ fontSize: 20, fontWeight: 800 }}>{player.name}</div>
+          <div className="muted small">
+            {player.rank} ({player.group}) · {formatBalance(player.balance)} · {player.kills} kills / {player.deaths} deaths
+          </div>
+        </div>
       </div>
 
       <div className="grid grid-2">
@@ -253,19 +248,13 @@ export default function PlayerDetailPage() {
           <h2>Overview</h2>
           <dl className="kv">
             <dt>UUID</dt>
-            <dd>
-              <code className="small">{player.uuid}</code>
-            </dd>
+            <dd><code className="small">{player.uuid}</code></dd>
             <dt>Rank</dt>
-            <dd>
-              {player.rank} ({player.group})
-            </dd>
+            <dd>{player.rank} ({player.group})</dd>
             <dt>Balance</dt>
             <dd>{formatBalance(player.balance)}</dd>
             <dt>Playtime</dt>
-            <dd>
-              {player.playtimeFormatted} ({player.playtimeTicks.toLocaleString()} ticks)
-            </dd>
+            <dd>{player.playtimeFormatted} ({player.playtimeTicks.toLocaleString()} ticks)</dd>
             <dt>Kills / Deaths</dt>
             <dd>
               {player.kills} / {player.deaths} (KDR{" "}
@@ -279,9 +268,9 @@ export default function PlayerDetailPage() {
             <dd>{player.clan ?? "—"}</dd>
             <dt>Flags</dt>
             <dd>
-              {player.op ? <span className="badge badge-aqua">OP</span> : <span className="badge badge-grey">not OP</span>}{" "}
+              {player.op ? <span className="badge badge-cyan">OP</span> : <span className="badge badge-grey">not OP</span>}{" "}
               {player.banned && <span className="badge badge-red">BANNED</span>}{" "}
-              {player.muted && <span className="badge badge-blue">MUTED</span>}
+              {player.muted && <span className="badge badge-violet">MUTED</span>}
             </dd>
             <dt>Last seen</dt>
             <dd>{player.lastSeen ? new Date(player.lastSeen).toLocaleString() : "—"}</dd>
@@ -299,8 +288,6 @@ export default function PlayerDetailPage() {
             title="Inventory (36 slots)"
             items={player.inventory}
             slots={36}
-            // Remove buttons only on the main inventory: /clear cannot
-            // touch armor or the ender chest, so those grids have none.
             onRemoveItem={
               isAdmin
                 ? (item) =>

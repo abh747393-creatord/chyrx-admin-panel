@@ -1,24 +1,27 @@
 // Social Media — Chyrx's public channels.
 "use client";
 
-import { RequireAuth } from "@/components/ui";
+import { MessageCircle, Play, Camera, Video } from "lucide-react";
+import { PageHead, RequireAuth } from "@/components/ui";
 import { useData } from "@/lib/store";
 
 export default function SocialPage() {
   const { data, loading } = useData();
   return (
     <RequireAuth>
-      <div className="page-head">
-        <h1>Social Media</h1>
-      </div>
+      <PageHead title="Social Media" sub="Chyrx's public channels — Discord, YouTube, Instagram and Kick." />
       {loading || !data ? (
-        <p className="muted">Loading…</p>
+        <div className="grid grid-2">
+          {[0, 1].map((i) => (
+            <div key={i} className="card"><div className="skeleton" style={{ height: 22 }}>&nbsp;</div><div className="skeleton mt" style={{ height: 22 }}>&nbsp;</div></div>
+          ))}
+        </div>
       ) : (
         <div className="grid grid-2">
           <div className="card">
             <div className="social-card">
-              <div className="social-icon" style={{ background: "rgba(85,85,255,0.2)", color: "#9999ff" }}>
-                D
+              <div className="social-icon" style={{ background: "rgba(139,92,246,0.15)", color: "#a78bfa" }}>
+                <MessageCircle size={22} />
               </div>
               <div>
                 <h2>Discord</h2>
@@ -46,8 +49,8 @@ export default function SocialPage() {
 
           <div className="card">
             <div className="social-card">
-              <div className="social-icon" style={{ background: "rgba(255,85,85,0.2)", color: "#ff5555" }}>
-                ▶
+              <div className="social-icon" style={{ background: "rgba(239,68,68,0.15)", color: "#f87171" }}>
+                <Play size={22} />
               </div>
               <div>
                 <h2>YouTube</h2>
@@ -69,8 +72,8 @@ export default function SocialPage() {
 
           <div className="card">
             <div className="social-card">
-              <div className="social-icon" style={{ background: "rgba(255,85,255,0.15)", color: "#ff7bff" }}>
-                ◎
+              <div className="social-icon" style={{ background: "rgba(236,72,153,0.15)", color: "#f472b6" }}>
+                <Camera size={22} />
               </div>
               <div>
                 <h2>Instagram</h2>
@@ -86,8 +89,8 @@ export default function SocialPage() {
 
           <div className="card">
             <div className="social-card">
-              <div className="social-icon" style={{ background: "rgba(85,255,85,0.12)", color: "#55ff55" }}>
-                K
+              <div className="social-icon" style={{ background: "rgba(34,197,94,0.12)", color: "#4ade80" }}>
+                <Video size={22} />
               </div>
               <div>
                 <h2>Kick</h2>

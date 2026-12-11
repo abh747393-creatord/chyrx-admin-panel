@@ -32,8 +32,10 @@ export default function LandingPage() {
     <div style={{ maxWidth: 960, margin: "0 auto", padding: "48px 20px 64px" }}>
       <div style={{ textAlign: "center" }}>
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src="/logo.jpg" alt="Chyrx logo" style={{ width: 120, height: 120, borderRadius: 16 }} />
-        <h1 style={{ fontSize: 44, margin: "16px 0 4px", color: "#55FFFF" }}>CHYRX</h1>
+        <img src="/logo.jpg" alt="Chyrx logo" style={{ width: 120, height: 120, borderRadius: 20, boxShadow: "var(--shadow)" }} />
+        <h1 style={{ fontSize: 44, margin: "16px 0 4px", letterSpacing: 2 }}>
+          CHYRX<em style={{ fontStyle: "normal", color: "var(--violet)" }}>.</em>
+        </h1>
         <p style={{ fontSize: 20, margin: "0 0 8px" }}>Admin Panel</p>
         <p className="muted" style={{ maxWidth: 560, margin: "0 auto 24px" }}>
           Manage the Chyrx Minecraft server — players, inventory, console, economy and live data, from anywhere.
@@ -67,6 +69,8 @@ export default function LandingPage() {
           <dd>Purpur 26.3 — Java + Bedrock crossplay</dd>
           <dt>Spawn</dt>
           <dd>Island Lobby — survival world, shop, quests, KitPvP arena, clans &amp; bounties</dd>
+          <dt>Live Map</dt>
+          <dd>BlueMap web map — available after sign-in (Live Map in the sidebar)</dd>
         </dl>
         <p className="small muted">Live player count and TPS are shown after sign-in.</p>
       </div>
@@ -89,7 +93,7 @@ export default function LandingPage() {
         <ol style={{ margin: 0, paddingLeft: 22, lineHeight: 1.9 }}>
           {SERVER_RULES.map((r) => (
             <li key={r.title} style={{ marginBottom: 6 }}>
-              <strong style={{ color: "#55FFFF" }}>{r.title}</strong> — {r.text}
+              <strong style={{ color: "var(--violet-hover)" }}>{r.title}</strong> — {r.text}
             </li>
           ))}
         </ol>

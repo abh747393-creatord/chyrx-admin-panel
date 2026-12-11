@@ -2,20 +2,17 @@
 // otherwise a clearly-labelled DEMO MODE login. Demo is never presented as
 // real auth.
 //
-// ADMIN-ONLY login (2026-12-11) — there is NO signup here. Accounts are
-// created only by the Owner (Admins page → /api/admin/create-admin). A
-// normal player cannot log in at all; they only see the public landing
-// page. A revoked admin (profiles.role = 'player') is refused with
-// "Access denied — only admins can log in".
-//
-// The username is mapped to a synthetic Supabase Auth email behind the
-// scenes (`<username>@chyrx.local` — see lib/usernames.ts); the password is
-// the Supabase Auth password. No email is ever asked for or shown.
+// ADMIN-ONLY login — there is NO signup here. Accounts are created only
+// by the Owner (Admins page → /api/admin/create-admin). A normal player
+// cannot log in at all; they only see the public landing page. A revoked
+// admin (profiles.role = 'player') is refused with "Access denied — only
+// admins can log in".
 "use client";
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
+import { ShieldCheck } from "lucide-react";
 import { useAuth } from "@/lib/auth";
 import { isSupabaseConfigured } from "@/lib/supabase";
 
@@ -48,7 +45,7 @@ export default function LoginPage() {
     <div className="login-wrap">
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img src="/logo.jpg" alt="Chyrx logo" className="login-logo" />
-      <div className="login-title">CHYRX</div>
+      <div className="login-title">CHYRX<em>.</em></div>
       <p className="login-sub">Admin Panel — Minecraft server management</p>
 
       <div className="card">
@@ -69,7 +66,9 @@ export default function LoginPage() {
           </>
         ) : (
           <>
-            <h2>Sign in</h2>
+            <h2 style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <ShieldCheck size={19} style={{ color: "var(--violet-hover)" }} /> Sign in
+            </h2>
             <form onSubmit={handleSubmit}>
               <div className="field">
                 <label htmlFor="username">Minecraft Username</label>

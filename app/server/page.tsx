@@ -1,21 +1,52 @@
-// Server Details — public info, visible to admins and normal users alike.
+// Server Details — public info, visible to all signed-in users.
 "use client";
 
-import { RequireAuth, OnlineDot } from "@/components/ui";
+import { Check, Copy, Gauge, Users } from "lucide-react";
+import { useState } from "react";
+import { OnlineDot, PageHead, RequireAuth, StatCard } from "@/components/ui";
 import { ServerPowerControls } from "@/components/server-power";
 import { useData } from "@/lib/store";
+
+function CopyButton({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <button
+      className="btn-ghost btn-sm"
+      style={{ display: "inline-flex", alignItems: "center", gap: 5 }}
+      title="Copy address"
+      onClick={async () => {
+        try {
+          await navigator.clipboard.writeText(text);
+        } catch {
+          /* clipboard unavailable — ignore */
+        }
+        setCopied(true);
+        setTimeout(() => setCopied(false), 1500);
+      }}
+    >
+      {copied ? <Check size={14} /> : <Copy size={14} />}
+      {copied ? "Copied" : "Copy"}
+    </button>
+  );
+}
 
 export default function ServerPage() {
   const { data, loading } = useData();
   return (
     <RequireAuth>
-      <div className="page-head">
-        <h1>Server Details</h1>
-      </div>
+      <PageHead title="Server Details" sub="Chyrx Minecraft server — Purpur 26.3, Java + Bedrock crossplay." />
       {loading || !data ? (
-        <p className="muted">Loading server details…</p>
+        <div className="grid grid-2">
+          {[0, 1].map((i) => (
+            <div key={i} className="card"><div className="skeleton" style={{ height: 22 }}>&nbsp;</div><div className="skeleton mt" style={{ height: 22 }}>&nbsp;</div></div>
+          ))}
+        </div>
       ) : (
         <>
+          <div className="grid grid-4" style={{ marginBottom: 16 }}>
+            <StatCard icon={<Users size={20} />} tone="violet" value={`${data.server.playersOnline} / ${data.server.maxPlayers}`} label="Players Online" sub={data.server.online ? "Server is online" : "Server is offline"} />
+            <StatCard icon={<Gauge size={20} />} tone="green" value={data.server.tps[0]?.toFixed(1) ?? "—"} label="TPS (1m)" sub={`5m ${data.server.tps[1]?.toFixed(1) ?? "—"} · 15m ${data.server.tps[2]?.toFixed(1) ?? "—"}`} />
+          </div>
           <div className="grid grid-2">
             <div className="card">
               <h2>{data.server.name}</h2>
@@ -30,11 +61,11 @@ export default function ServerPage() {
                 <dd>{data.server.version}</dd>
                 <dt>Java</dt>
                 <dd>
-                  <code>{data.server.java}</code>
+                  <code>{data.server.java}</code> <CopyButton text={data.server.java} />
                 </dd>
                 <dt>Bedrock</dt>
                 <dd>
-                  <code>{data.server.bedrock}</code>
+                  <code>{data.server.bedrock}</code> <CopyButton text={data.server.bedrock} />
                 </dd>
                 <dt>Players</dt>
                 <dd>
@@ -43,7 +74,7 @@ export default function ServerPage() {
                 <dt>TPS (1m / 5m / 15m)</dt>
                 <dd>{data.server.tps.map((t) => t.toFixed(1)).join(" / ")}</dd>
                 <dt>Uptime</dt>
-                <dd>{data.server.uptime}</dd>
+                <dd>{data.server.uptime || "—"}</dd>
                 <dt>World seed</dt>
                 <dd>
                   <code>{data.server.seed}</code>
@@ -67,6 +98,10 @@ export default function ServerPage() {
                 <dd>Vault + EssentialsX — see Economy page</dd>
                 <dt>Backups</dt>
                 <dd>Daily, 7 kept (systemd on VPS Rocky)</dd>
+                <dt>Live Map</dt>
+                <dd>
+                  BlueMap web map — <a href="http://80.225.200.239:8100/" target="_blank" rel="noreferrer">open the map</a> (port 8100)
+                </dd>
               </dl>
             </div>
           </div>

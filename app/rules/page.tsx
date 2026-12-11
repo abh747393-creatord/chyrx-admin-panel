@@ -1,29 +1,29 @@
 // Server Rules — the 10 Chyrx rules, numbered. Visible to ALL signed-in
-// users (admin + normal) — rules are public. Same list as the public
-// landing page and the in-game /rules command.
+// users. Same exact list as the public landing page and the in-game
+// /rules command (lib/rules.ts is the single source of truth — do not
+// invent different rules here).
 "use client";
 
-import { RequireAuth } from "@/components/ui";
+import { PageHead, RequireAuth } from "@/components/ui";
 import { SERVER_RULES } from "@/lib/rules";
 
 export default function RulesPage() {
   return (
     <RequireAuth>
-      <div className="page-head">
-        <h1>Server Rules</h1>
-      </div>
-      <p className="muted">
-        Play fair, be kind, and keep Chyrx fun for everyone. You can also type{" "}
-        <code>/rules</code> in-game to see these rules.
-      </p>
+      <PageHead
+        title="Server Rules"
+        sub="Play fair, be kind, and keep Chyrx fun for everyone. You can also type /rules in-game to see these rules."
+      />
       <div className="card">
-        <ol style={{ margin: 0, paddingLeft: 22, lineHeight: 1.9 }}>
-          {SERVER_RULES.map((r) => (
-            <li key={r.title} style={{ marginBottom: 10 }}>
-              <strong style={{ color: "#55FFFF" }}>{r.title}</strong> — {r.text}
-            </li>
-          ))}
-        </ol>
+        {SERVER_RULES.map((r, i) => (
+          <div key={r.title} className="rule-row">
+            <div className="rule-num">{i + 1}</div>
+            <div>
+              <h3>{r.title}</h3>
+              <p>{r.text}</p>
+            </div>
+          </div>
+        ))}
       </div>
       <p className="small muted mt">
         Breaking the rules can lead to a mute, kick or ban. Staff decisions are final — appeal on{" "}

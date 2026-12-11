@@ -1,11 +1,31 @@
-// Shared UI bits: player avatar (Crafatar with initials fallback),
-// rank badge, online dot, toasts, and the app shell (sidebar + banner).
+// Shared UI: player avatar (Crafatar with initials fallback), rank badge,
+// online dot, toasts, confirm modal, and the app shell — collapsible
+// sidebar + top navigation bar with live server status (real data only).
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
+import {
+  Bell,
+  ChevronLeft,
+  ChevronRight,
+  Coins,
+  LayoutDashboard,
+  LogOut,
+  Map as MapIcon,
+  Menu,
+  ScrollText,
+  Server,
+  Share2,
+  ShieldCheck,
+  Terminal,
+  Trophy,
+  Users,
+  X,
+} from "lucide-react";
 import { useAuth } from "@/lib/auth";
+import { useData } from "@/lib/store";
 import { isAdminRole, rankLabel } from "@/lib/types";
 
 export function PlayerAvatar({ uuid, name, size = 40 }: { uuid: string; name: string; size?: number }) {
@@ -34,12 +54,12 @@ export function PlayerAvatar({ uuid, name, size = 40 }: { uuid: string; name: st
 const RANK_BADGE_CLASS: Record<string, string> = {
   owner: "badge-red",
   admin: "badge-red",
-  contentcreator: "badge-blue",
-  mod: "badge-blue",
-  vip: "badge-aqua",
-  legend: "badge-aqua",
-  master: "badge-aqua",
-  elite: "badge-aqua",
+  contentcreator: "badge-violet",
+  mod: "badge-violet",
+  vip: "badge-cyan",
+  legend: "badge-cyan",
+  master: "badge-cyan",
+  elite: "badge-cyan",
   pro: "badge",
   noob: "badge-grey",
   rookie: "badge-grey",
@@ -54,6 +74,27 @@ export function RankBadge({ group }: { group: string }) {
 export function OnlineDot({ online }: { online: boolean }) {
   return (
     <span title={online ? "Online" : "Offline"}>
+      <span className={`dot ${online ? "dot-on" : "dot-off"}`} />
+      {online ? "Online" : "Offline"}
+    </span>
+  );
+}
+
+/** Live server status pill (topbar). Uses REAL server_status data:
+ * Online when the VPS sync reports online, Offline when it reports
+ * offline / no data yet. Never fakes a status. */
+export function StatusPill() {
+  const { data, loading } = useData();
+  if (loading || !data) {
+    return (
+      <span className="status-pill">
+        <span className="dot dot-off" /> Connecting…
+      </span>
+    );
+  }
+  const online = data.server.online;
+  return (
+    <span className={`status-pill ${online ? "on" : "off"}`} title={online ? `Online — ${data.server.playersOnline}/${data.server.maxPlayers} players` : "Offline"}>
       <span className={`dot ${online ? "dot-on" : "dot-off"}`} />
       {online ? "Online" : "Offline"}
     </span>
@@ -84,11 +125,9 @@ export function ToastHost() {
 }
 
 /** Styled confirmation modal — replaces the browser's native
- * window.confirm() everywhere in the panel. Dark Chyrx card, aqua accent
- * (or filled red when `danger`), Confirm/Cancel buttons. Escape or a
- * backdrop click cancels; Enter confirms (unless focus is on a button,
- * in which case that button handles the key). Confirm runs the action;
- * Cancel does nothing. */
+ * window.confirm() everywhere in the panel. Escape or a backdrop click
+ * cancels; Enter confirms (unless focus is on a button, in which case
+ * that button handles the key). */
 export function ConfirmModal({
   open,
   title,
@@ -114,9 +153,6 @@ export function ConfirmModal({
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") onCancel();
-      // Enter confirms — but not when a button already has focus (the
-      // focused button handles Enter itself; firing onConfirm too would
-      // confirm right after the user pressed Cancel).
       if (e.key === "Enter" && (e.target as HTMLElement | null)?.tagName !== "BUTTON") onConfirm();
     };
     window.addEventListener("keydown", onKey);
@@ -140,73 +176,277 @@ export function ConfirmModal({
   );
 }
 
-const NAV = [
-  { href: "/dashboard", label: "Dashboard" },
-  { href: "/players", label: "Players", adminOnly: true },
-  { href: "/leaderboards", label: "Leaderboards" },
-  { href: "/rules", label: "Rules" },
-  { href: "/server", label: "Server Details" },
-  { href: "/economy", label: "Economy" },
-  { href: "/social", label: "Social Media" },
-  { href: "/console", label: "Console", adminOnly: true },
-  { href: "/admins", label: "Admins", ownerOnly: true },
+/** Premium stat card: icon tile + big value + label + optional sub-line.
+ * Values must come from real data — never render a fake number here. */
+export function StatCard({
+  icon,
+  tone = "violet",
+  value,
+  label,
+  sub,
+}: {
+  icon: React.ReactNode;
+  tone?: "violet" | "cyan" | "green" | "amber";
+  value: React.ReactNode;
+  label: string;
+  sub?: React.ReactNode;
+}) {
+  return (
+    <div className="card stat-card" style={{ marginBottom: 0 }}>
+      <div className={`stat-icon ${tone === "violet" ? "" : tone}`}>{icon}</div>
+      <div style={{ minWidth: 0 }}>
+        <div className="stat-num">{value}</div>
+        <div className="stat-label">{label}</div>
+        {sub ? <div className="stat-sub">{sub}</div> : null}
+      </div>
+    </div>
+  );
+}
+
+/** Page header: title + optional subtitle + right-side actions. */
+export function PageHead({
+  title,
+  sub,
+  actions,
+}: {
+  title: string;
+  sub?: React.ReactNode;
+  actions?: React.ReactNode;
+}) {
+  return (
+    <div className="page-head">
+      <div>
+        <h1>{title}</h1>
+        {sub ? <div className="page-sub">{sub}</div> : null}
+      </div>
+      {actions ? <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>{actions}</div> : null}
+    </div>
+  );
+}
+
+export function Skeleton({ height = 18, width = "100%" }: { height?: number; width?: string | number }) {
+  return <div className="skeleton" style={{ height, width }}>&nbsp;</div>;
+}
+
+export function EmptyState({ icon, title, text }: { icon?: React.ReactNode; title: string; text?: string }) {
+  return (
+    <div className="empty-state">
+      {icon ? <div className="empty-icon">{icon}</div> : null}
+      <div style={{ fontWeight: 700, color: "var(--text)" }}>{title}</div>
+      {text ? <div className="small" style={{ marginTop: 4 }}>{text}</div> : null}
+    </div>
+  );
+}
+
+type NavItem = { href: string; label: string; icon: React.ReactNode; adminOnly?: boolean; ownerOnly?: boolean };
+
+const NAV_SECTIONS: { section: string; items: NavItem[] }[] = [
+  {
+    section: "Overview",
+    items: [{ href: "/dashboard", label: "Dashboard", icon: <LayoutDashboard size={18} /> }],
+  },
+  {
+    section: "Server Management",
+    items: [
+      { href: "/players", label: "Players", icon: <Users size={18} />, adminOnly: true },
+      { href: "/console", label: "Console", icon: <Terminal size={18} />, adminOnly: true },
+      { href: "/map", label: "Live Map", icon: <MapIcon size={18} />, adminOnly: true },
+    ],
+  },
+  {
+    section: "Economy",
+    items: [{ href: "/economy", label: "Economy", icon: <Coins size={18} /> }],
+  },
+  {
+    section: "Community",
+    items: [
+      { href: "/leaderboards", label: "Leaderboards", icon: <Trophy size={18} /> },
+      { href: "/rules", label: "Server Rules", icon: <ScrollText size={18} /> },
+    ],
+  },
+  {
+    section: "System",
+    items: [
+      { href: "/server", label: "Server Details", icon: <Server size={18} /> },
+      { href: "/social", label: "Social Media", icon: <Share2 size={18} /> },
+      { href: "/admins", label: "Admins", icon: <ShieldCheck size={18} />, ownerOnly: true },
+    ],
+  },
 ];
+
+const PAGE_TITLES: Record<string, { title: string; crumb: string }> = {
+  "/dashboard": { title: "Dashboard", crumb: "Overview / Dashboard" },
+  "/players": { title: "Players", crumb: "Server Management / Players" },
+  "/console": { title: "Console", crumb: "Server Management / Console" },
+  "/map": { title: "Live Map", crumb: "Server Management / Live Map" },
+  "/economy": { title: "Economy", crumb: "Economy / Economy" },
+  "/leaderboards": { title: "Leaderboards", crumb: "Community / Leaderboards" },
+  "/rules": { title: "Server Rules", crumb: "Community / Server Rules" },
+  "/server": { title: "Server Details", crumb: "System / Server Details" },
+  "/social": { title: "Social Media", crumb: "System / Social Media" },
+  "/admins": { title: "Admins", crumb: "System / Admins" },
+};
+
+function pageMeta(pathname: string): { title: string; crumb: string } {
+  if (pathname.startsWith("/players/")) return { title: "Player Detail", crumb: "Server Management / Players / Detail" };
+  return PAGE_TITLES[pathname] ?? { title: "Chyrx Admin Panel", crumb: "Chyrx" };
+}
 
 export function Shell({ children }: { children: React.ReactNode }) {
   const { user, logout, demoMode } = useAuth();
   const pathname = usePathname();
   const router = useRouter();
+  const [collapsed, setCollapsed] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
+  const profileRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const onClick = (e: MouseEvent) => {
+      if (profileRef.current && !profileRef.current.contains(e.target as Node)) setProfileOpen(false);
+    };
+    document.addEventListener("mousedown", onClick);
+    return () => document.removeEventListener("mousedown", onClick);
+  }, []);
+
+  // Close the mobile drawer on navigation.
+  useEffect(() => {
+    setDrawerOpen(false);
+  }, [pathname]);
 
   if (!user) return <>{children}</>;
 
-  // The panel is ADMIN-ONLY (2026-12-11): every signed-in user is an
-  // admin or the owner — normal players cannot log in at all, so there
-  // is no "own profile only" view and no My Profile link anymore.
+  // The panel is ADMIN-ONLY: every signed-in user is an admin or the
+  // owner — normal players cannot log in at all, so there is no "own
+  // profile only" view and no My Profile link.
   const isAdmin = isAdminRole(user.role);
   const isOwner = user.role === "owner";
+  const meta = pageMeta(pathname ?? "/dashboard");
+  const visibleSections = NAV_SECTIONS.map((s) => ({
+    ...s,
+    items: s.items.filter((n) => (!n.adminOnly || isAdmin) && (!n.ownerOnly || isOwner)),
+  })).filter((s) => s.items.length > 0);
+
+  const nav = (
+    <>
+      <div className="brand">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src="/logo.jpg" alt="Chyrx logo" />
+        <div className="brand-text">
+          <div className="brand-name">
+            CHYRX<em>.</em>
+          </div>
+          <div className="brand-sub">Server Management</div>
+        </div>
+      </div>
+      <nav>
+        {visibleSections.map((s) => (
+          <div key={s.section}>
+            <div className="nav-section">{s.section}</div>
+            {s.items.map((n) => (
+              <Link
+                key={n.href}
+                href={n.href}
+                data-tip={n.label}
+                className={`nav-link ${pathname === n.href || (n.href === "/players" && pathname?.startsWith("/players/")) ? "active" : ""}`}
+              >
+                {n.icon}
+                <span>{n.label}</span>
+              </Link>
+            ))}
+          </div>
+        ))}
+      </nav>
+      <div className="sidebar-foot">
+        <div className="who">
+          <PlayerAvatar uuid={user.minecraftUuid ?? "00000000-0000-0000-0000-000000000000"} name={user.name} size={32} />
+          <div className="who-text" style={{ minWidth: 0 }}>
+            <div className="who-name">{user.name}</div>
+            <div className="small">{isOwner ? "Owner" : "Admin"} · {demoMode ? "DEMO" : "Live"}</div>
+          </div>
+        </div>
+        <button
+          className="mt btn-ghost"
+          style={{ width: "100%", display: "flex", alignItems: "center", gap: 8, justifyContent: "center" }}
+          onClick={() => {
+            logout();
+            router.push("/login");
+          }}
+        >
+          <LogOut size={15} /> <span className="who-text">Log out</span>
+        </button>
+        <button className="sidebar-toggle" onClick={() => setCollapsed((c) => !c)} aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}>
+          {collapsed ? <ChevronRight size={16} /> : <ChevronLeft size={16} />}
+        </button>
+      </div>
+    </>
+  );
+
   return (
     <div className="layout">
-      <aside className="sidebar">
-        <div className="brand">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/logo.jpg" alt="Chyrx logo" />
-          <div>
-            <div className="brand-name">CHYRX</div>
-            <div className="brand-sub">Admin Panel</div>
-          </div>
-        </div>
-        <nav>
-          {NAV.filter((n) => (!n.adminOnly || isAdmin) && (!(n as { ownerOnly?: boolean }).ownerOnly || isOwner)).map((n) => (
-            <Link key={n.href} href={n.href} className={`nav-link ${pathname === n.href ? "active" : ""}`}>
-              {n.label}
-            </Link>
-          ))}
-        </nav>
-        <div className="sidebar-foot">
-          <div>
-            {user.name} · {isOwner ? "Owner" : "Admin"}
-          </div>
-          <div className="small">{demoMode ? "DEMO MODE" : "Live (Supabase)"}</div>
-          <button
-            className="mt"
-            onClick={() => {
-              logout();
-              router.push("/login");
-            }}
-          >
-            Log out
+      {drawerOpen && <div className="sidebar-backdrop" onClick={() => setDrawerOpen(false)} />}
+      <aside className={`sidebar ${collapsed ? "collapsed" : ""} ${drawerOpen ? "open" : ""}`}>{nav}</aside>
+      <div className="main">
+        <header className="topbar">
+          <button className="icon-btn mobile-nav-btn" onClick={() => setDrawerOpen(true)} aria-label="Open navigation">
+            <Menu size={18} />
           </button>
-        </div>
-      </aside>
-      <main className="main">
-        {demoMode && (
-          <div className="banner demo">
-            <strong>DEMO MODE</strong> — connect Supabase to go live. Sample data shown; edits are queued locally and
-            labelled as such. They do not touch the real server.
+          <div>
+            <h1 className="topbar-title">{meta.title}</h1>
           </div>
-        )}
-        {children}
-      </main>
+          <span className="topbar-crumb">{meta.crumb}</span>
+          <div className="topbar-spacer" />
+          <StatusPill />
+          <button className="icon-btn" aria-label="Notifications" title="Notifications — recent activity is on the Dashboard">
+            <Bell size={17} />
+          </button>
+          <div ref={profileRef} style={{ position: "relative" }}>
+            <button
+              className="icon-btn"
+              style={{ width: "auto", gap: 8, padding: "0 8px 0 4px", border: "1px solid var(--border)" }}
+              onClick={() => setProfileOpen((o) => !o)}
+              aria-label="Profile menu"
+            >
+              <PlayerAvatar uuid={user.minecraftUuid ?? "00000000-0000-0000-0000-000000000000"} name={user.name} size={28} />
+              <span style={{ fontSize: 13, fontWeight: 600, color: "var(--text)" }}>{user.name}</span>
+            </button>
+            {profileOpen && (
+              <div
+                style={{
+                  position: "absolute", right: 0, top: "calc(100% + 8px)", minWidth: 200,
+                  background: "var(--elevated)", border: "1px solid var(--border-strong)",
+                  borderRadius: 10, boxShadow: "var(--shadow)", padding: 6, zIndex: 60,
+                }}
+              >
+                <div style={{ padding: "8px 10px", borderBottom: "1px solid var(--border)" }}>
+                  <div style={{ fontWeight: 700, fontSize: 14 }}>{user.name}</div>
+                  <div className="small muted">{isOwner ? "Owner" : "Admin"} · {demoMode ? "Demo mode" : "Live (Supabase)"}</div>
+                </div>
+                <button
+                  className="btn-ghost"
+                  style={{ width: "100%", display: "flex", alignItems: "center", gap: 8, justifyContent: "flex-start", marginTop: 4 }}
+                  onClick={() => {
+                    setProfileOpen(false);
+                    logout();
+                    router.push("/login");
+                  }}
+                >
+                  <LogOut size={15} /> Log out
+                </button>
+              </div>
+            )}
+          </div>
+        </header>
+        <main className="content">
+          {demoMode && (
+            <div className="banner demo">
+              <strong>DEMO MODE</strong> — connect Supabase to go live. Sample data shown; edits are queued locally and
+              labelled as such. They do not touch the real server.
+            </div>
+          )}
+          {children}
+        </main>
+      </div>
     </div>
   );
 }

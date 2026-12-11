@@ -1,17 +1,13 @@
 // Leaderboards — the same 5 boards as the Island Lobby holograms,
-// Top 10 each. Computed client-side from the live players data the panel
-// already reads, so they re-sort automatically when a balance, kill,
-// playtime or quest value changes (Realtime + 1-min sync) — no new table,
-// no new sync. Visible to ALL signed-in users (the boards are public
-// in-game); each row shows only the name + the ranked value, nothing
-// private. TOP CLANS follows the in-game script's rule: rank by KDR
-// (kills / deaths; deaths == 0 → KDR = kills), ties broken by total
-// kills. There are no clans right now, so that board shows an empty
-// state instead of fake data.
+// Top 10 each, with a podium for the top 3. Computed client-side from
+// the live players data. TOP CLANS follows the in-game script's rule:
+// rank by KDR (kills / deaths; deaths == 0 → KDR = kills), ties broken
+// by total kills.
 "use client";
 
 import Link from "next/link";
-import { PlayerAvatar, RequireAuth } from "@/components/ui";
+import { Trophy } from "lucide-react";
+import { EmptyState, PageHead, PlayerAvatar, RequireAuth } from "@/components/ui";
 import { useData } from "@/lib/store";
 import { formatBalance, type Player } from "@/lib/types";
 
@@ -42,6 +38,35 @@ function clanRows(players: Player[]): ClanRow[] {
     .slice(0, 10);
 }
 
+function Podium({ rows, value }: { rows: Player[]; value: (p: Player) => string }) {
+  if (rows.length === 0) return null;
+  const first = rows[0];
+  const second = rows[1];
+  const third = rows[2];
+  const card = (p: Player | undefined, rank: number, cls: string) => {
+    if (!p) return <div className={`card podium-card ${cls}`}><EmptyState title="—" text="No player" /></div>;
+    return (
+      <div className={`card podium-card ${cls}`}>
+        <div className="podium-rank">#{rank}</div>
+        <div style={{ display: "flex", justifyContent: "center", marginTop: 8 }}>
+          <PlayerAvatar uuid={p.uuid} name={p.name} size={44} />
+        </div>
+        <div className="podium-name">
+          <Link href={`/players/${p.uuid}`}>{p.name}</Link>
+        </div>
+        <div className="podium-value">{value(p)}</div>
+      </div>
+    );
+  };
+  return (
+    <div className="podium">
+      {card(second, 2, "second")}
+      {card(first, 1, "first")}
+      {card(third, 3, "third")}
+    </div>
+  );
+}
+
 function Board({
   title,
   rows,
@@ -59,29 +84,34 @@ function Board({
       {rows.length === 0 ? (
         <p className="muted">{empty}</p>
       ) : (
-        <table>
-          <thead>
-            <tr>
-              <th>#</th>
-              <th>Player</th>
-              <th>Value</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((p, i) => (
-              <tr key={p.uuid}>
-                <td>{i + 1}</td>
-                <td>
-                  <Link href={`/players/${p.uuid}`} style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
-                    <PlayerAvatar uuid={p.uuid} name={p.name} size={24} />
-                    {p.name}
-                  </Link>
-                </td>
-                <td>{value(p)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <>
+          <Podium rows={rows.slice(0, 3)} value={value} />
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>Player</th>
+                  <th>Value</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((p, i) => (
+                  <tr key={p.uuid}>
+                    <td>{i + 1}</td>
+                    <td>
+                      <Link href={`/players/${p.uuid}`} style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+                        <PlayerAvatar uuid={p.uuid} name={p.name} size={24} />
+                        {p.name}
+                      </Link>
+                    </td>
+                    <td>{value(p)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
       )}
     </div>
   );
@@ -93,7 +123,12 @@ export default function LeaderboardsPage() {
   if (loading || !data) {
     return (
       <RequireAuth>
-        <p className="muted">Loading leaderboards…</p>
+        <PageHead title="Leaderboards" sub="Loading leaderboards…" />
+        <div className="grid grid-2">
+          {[0, 1].map((i) => (
+            <div key={i} className="card"><div className="skeleton" style={{ height: 22 }}>&nbsp;</div><div className="skeleton mt" style={{ height: 22 }}>&nbsp;</div></div>
+          ))}
+        </div>
       </RequireAuth>
     );
   }
@@ -107,10 +142,7 @@ export default function LeaderboardsPage() {
 
   return (
     <RequireAuth>
-      <div className="page-head">
-        <h1>Leaderboards</h1>
-        <span className="muted small">Same boards as the Island Lobby holograms — live from player data</span>
-      </div>
+      <PageHead title="Leaderboards" sub="Same boards as the Island Lobby holograms — live from player data." />
 
       <div className="grid grid-2">
         <Board title="TOP MONEY" rows={topMoney} empty="No players yet." value={(p) => formatBalance(p.balance)} />
@@ -127,30 +159,32 @@ export default function LeaderboardsPage() {
       <div className="card mt">
         <h2>TOP CLANS</h2>
         {clans.length === 0 ? (
-          <p className="muted">No clans yet — the board will fill in once a clan is created.</p>
+          <EmptyState icon={<Trophy size={26} />} title="No clans yet" text="The board will fill in once a clan is created." />
         ) : (
-          <table>
-            <thead>
-              <tr>
-                <th>#</th>
-                <th>Clan</th>
-                <th>KDR</th>
-                <th>Kills</th>
-                <th>Deaths</th>
-              </tr>
-            </thead>
-            <tbody>
-              {clans.map((c, i) => (
-                <tr key={c.name}>
-                  <td>{i + 1}</td>
-                  <td>{c.name}</td>
-                  <td>{c.kdr.toFixed(2)}</td>
-                  <td>{c.kills}</td>
-                  <td>{c.deaths}</td>
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>Clan</th>
+                  <th>KDR</th>
+                  <th>Kills</th>
+                  <th>Deaths</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {clans.map((c, i) => (
+                  <tr key={c.name}>
+                    <td>{i + 1}</td>
+                    <td>{c.name}</td>
+                    <td>{c.kdr.toFixed(2)}</td>
+                    <td>{c.kills}</td>
+                    <td>{c.deaths}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
         <p className="small muted">Ranked by KDR (kills ÷ deaths), ties broken by total kills — same rule as the in-game board.</p>
       </div>
