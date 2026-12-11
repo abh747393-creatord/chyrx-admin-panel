@@ -149,7 +149,10 @@ create policy "profiles self insert" on public.profiles
   for insert with check (id = auth.uid() and role = 'player');
 
 -- players: admins see all rows; a normal user sees only their own row
--- (matched via profiles.minecraft_uuid).
+-- (matched via profiles.minecraft_uuid, or by minecraft_name as a
+-- fallback — users often type their name in a different case at signup
+-- than their in-game name, and a null uuid would otherwise hide their
+-- own row entirely).
 drop policy if exists "players admin all" on public.players;
 create policy "players admin all" on public.players
   for select using (public.is_admin());
@@ -157,6 +160,7 @@ drop policy if exists "players own row" on public.players;
 create policy "players own row" on public.players
   for select using (
     uuid = (select minecraft_uuid from public.profiles where id = auth.uid())
+    or lower(name) = (select lower(minecraft_name) from public.profiles where id = auth.uid())
   );
 
 -- server_status: readable by any signed-in user (public server info).
@@ -187,6 +191,20 @@ create policy "audit admin read" on public.audit_log
 drop policy if exists "audit insert" on public.audit_log;
 create policy "audit insert" on public.audit_log
   for insert with check (auth.uid() is not null);
+
+-- Table-level grants for the `authenticated` role (signed-in panel users).
+-- RLS policies above still enforce WHO can see/change WHICH rows; but
+-- without these grants PostgREST returns 403 "permission denied for table
+-- ..." for every app query — even for admins — and the panel shows an
+-- error toast with an empty list. The `anon` role intentionally gets no
+-- grants: the panel must not query Supabase before sign-in.
+-- (service_role already has ALL via the separate GRANT run in the dashboard.)
+grant select, insert on public.profiles to authenticated;
+grant select on public.players to authenticated;
+grant select on public.server_status to authenticated;
+grant select, insert on public.console_commands to authenticated;
+grant select, insert on public.admin_actions to authenticated;
+grant select, insert on public.audit_log to authenticated;
 
 -- Seed the single server_status row so the dashboard never reads null.
 insert into public.server_status (id, online, version, motd)

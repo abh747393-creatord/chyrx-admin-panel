@@ -6,6 +6,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { getSupabase, isSupabaseConfigured } from "./supabase";
+import { useAuth } from "./auth";
 import { SAMPLE_DATA } from "./sample-data";
 import type { AdminActionType, PanelData, Player, SessionUser } from "./types";
 import { showToast } from "./toast";
@@ -278,11 +279,24 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const [consoleHistory, setConsoleHistory] = useState<ConsoleEntry[]>([]);
   const dataRef = useRef<PanelData | null>(null);
   dataRef.current = data;
+  // Auth state: DataProvider sits inside AuthProvider (see app/layout.tsx).
+  // Live mode must not query Supabase before login — RLS denies the
+  // `players` table to anonymous users, so an unauthenticated fetch only
+  // produces a 403 and a confusing toast on the login page.
+  const { user } = useAuth();
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
       if (isSupabaseConfigured) {
+        // Not signed in yet (e.g. on the login page): show an empty,
+        // honest state and do NOT query Supabase — no error, no toast.
+        // load() re-runs when `user` changes, so login triggers the fetch.
+        if (!user) {
+          setData({ server: OFFLINE_SERVER, players: [], social: SAMPLE_DATA.social });
+          setLoading(false);
+          return;
+        }
         const sb = getSupabase();
         if (sb) {
           const [playersRes, serverRes] = await Promise.all([
@@ -322,7 +336,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [user]);
 
   useEffect(() => {
     void load();

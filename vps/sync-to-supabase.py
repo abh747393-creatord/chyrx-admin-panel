@@ -188,6 +188,57 @@ def strip_log_prefix(line):
     return m.group(1) if m else line
 
 
+def parse_list_names(lines, known_names):
+    """Parse /list console output into actual player names.
+
+    This server's /list output is rank-grouped, e.g.:
+        There are 1 out of maximum 100 players online.
+        Admins: OWNERRockyXreal
+    Each names line is '<Group>: <prefix+name>, <prefix+name>, ...' where a
+    group header and a rank prefix (OWNER, ADMIN, CREATOR, MOD, ...) are
+    prepended to each name. A vanilla server instead prints a plain
+    comma-separated name list with no header; handle that too. An empty
+    server prints only the count line (no names line).
+
+    Only lines after the count line are considered (the command echo and
+    any interleaved log lines before it are ignored). A token resolves by
+    exact match, else by suffix match against a known name (handles ANY
+    rank prefix, and Bedrock names starting with '.'); tokens that match
+    no known name are dropped. known_names are real player names
+    (usercache / Essentials / Quests).
+    """
+    known = sorted(known_names, key=len, reverse=True)
+    names = []
+    seen_count = False
+    for line in lines:
+        msg = re.sub(r"§.", "", strip_log_prefix(line)).strip()
+        if not msg:
+            continue
+        if re.search(r"There are \d+ out of maximum \d+ players online",
+                     msg):
+            seen_count = True
+            continue
+        if not seen_count:
+            continue
+        m = re.match(r"^[^:]+:\s*(.+)$", msg)
+        if m:
+            body = m.group(1)
+        elif re.match(r"^[A-Za-z0-9_.]+(, [A-Za-z0-9_.]+)*$", msg):
+            body = msg
+        else:
+            continue
+        for token in body.split(","):
+            token = re.sub(r"^(\[[^\]]*\])+", "", token.strip()).strip()
+            if not token:
+                continue
+            low = token.lower()
+            for kn in known:
+                if low.endswith(kn.lower()):
+                    names.append(kn)
+                    break
+    return names
+
+
 # ---------------------------------------------------------------- LuckPerms
 
 def luckperms_groups():
@@ -380,12 +431,10 @@ def build_snapshot():
                           msg)
             if m:
                 players_online = int(m.group(1))
-        # second line after the count lists names when > 0
-        for line in lines:
-            msg = strip_log_prefix(line)
-            if re.match(r"^[A-Za-z0-9_.]+(, [A-Za-z0-9_.]+)*$", msg.strip()) \
-                    and players_online > 0:
-                online_names = [n.strip() for n in msg.split(",")]
+        # names line(s) after the count are rank-grouped
+        # ("Admins: OWNERRockyXreal") or a plain vanilla list
+        if players_online > 0:
+            online_names = parse_list_names(lines, names.values())
     except Exception as exc:  # noqa: BLE001
         log(f"`list` query failed: {exc}")
     try:
