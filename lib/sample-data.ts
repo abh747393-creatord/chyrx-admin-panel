@@ -281,4 +281,7 @@ export const SAMPLE_DATA: PanelData = {
   // Demo panel roles (RockyXreal is the Owner). Live roles come from the
   // `profiles` table via lib/store.tsx; this is only the demo fallback.
   panelRoles: {},
+  // Demo accounts list — the store derives it from demo roles, so the
+  // inline fallback is empty (RockyXreal becomes the demo Owner on load).
+  panelAccounts: [],
 };

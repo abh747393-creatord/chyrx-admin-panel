@@ -8,7 +8,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { getSupabase, isSupabaseConfigured } from "./supabase";
 import { useAuth } from "./auth";
 import { SAMPLE_DATA } from "./sample-data";
-import type { AdminActionType, PanelData, Player, Role, ServerActionType, SessionUser } from "./types";
+import type { AdminActionType, PanelAccount, PanelData, Player, Role, ServerActionType, SessionUser } from "./types";
 import { isOwnerRole } from "./types";
 import { showToast } from "./toast";
 
@@ -53,9 +53,15 @@ interface StoreCtx {
   ) => Promise<void>;
   sendConsoleCommand: (user: SessionUser, command: string) => Promise<ConsoleEntry>;
   /** Owner-only: grant/revoke admin panel access for an existing panel
-   * user (updates their `profiles.role`). The target must have a panel
-   * account first. Enforced server-side by RLS + the role-guard trigger. */
-  setPanelRole: (user: SessionUser, target: Player, role: "admin" | "player") => Promise<void>;
+   * account (updates their `profiles.role`; role 'player' = login
+   * blocked). The target is identified by `accountId` (the profiles row
+   * id) when given, otherwise by Minecraft UUID. Enforced server-side by
+   * RLS + the role-guard trigger. */
+  setPanelRole: (user: SessionUser, target: { uuid: string; name: string; accountId?: string }, role: "admin" | "player") => Promise<void>;
+  /** Owner-only: create a NEW admin account (Minecraft username +
+   * password) via POST /api/admin/create-admin. Returns an error string
+   * or null on success. */
+  createAdminAccount: (user: SessionUser, username: string, password: string) => Promise<string | null>;
   /** Admin-only: server power (Stop / Restart / Start). Queues a
    * server_* admin_action for the relay (systemctl) — never a typed
    * console command, so the `stop`/`restart` blocklist is not bypassed. */
@@ -382,7 +388,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
         // honest state and do NOT query Supabase — no error, no toast.
         // load() re-runs when `user` changes, so login triggers the fetch.
         if (!user) {
-          setData({ server: OFFLINE_SERVER, players: [], social: SAMPLE_DATA.social, panelRoles: {} });
+          setData({ server: OFFLINE_SERVER, players: [], social: SAMPLE_DATA.social, panelRoles: {}, panelAccounts: [] });
           if (!silent) setLoading(false);
           return;
         }
@@ -391,26 +397,35 @@ export function DataProvider({ children }: { children: ReactNode }) {
           const [playersRes, serverRes, profilesRes] = await Promise.all([
             sb.from("players").select("*").order("name"),
             sb.from("server_status").select("*").eq("id", 1).maybeSingle(),
-            // Panel roles (owner/admin/player) per Minecraft UUID. RLS
-            // lets the owner/admin read all rows; a normal player reads
-            // only their own. A failure here must NOT break the players
-            // load — roles just show as unknown.
-            sb.from("profiles").select("minecraft_uuid, role"),
+            // Panel roles (owner/admin/player) per Minecraft UUID + the
+            // full accounts list for the Admins page. RLS lets the
+            // owner/admin read all rows. A failure here must NOT break
+            // the players load — roles just show as unknown.
+            sb.from("profiles").select("id, minecraft_name, minecraft_uuid, role"),
           ]);
           if (!playersRes.error && playersRes.data) {
             const players = (playersRes.data as Record<string, unknown>[]).map(mapPlayerRow);
             const s = serverRes.data as Record<string, unknown> | null;
             const panelRoles: Record<string, Role> = {};
+            const panelAccounts: PanelAccount[] = [];
             if (!profilesRes.error && Array.isArray(profilesRes.data)) {
               for (const r of profilesRes.data as Record<string, unknown>[]) {
                 const uuid = String(r.minecraft_uuid ?? "");
                 const role = String(r.role ?? "");
+                const accountRole: Role = role === "owner" ? "owner" : role === "admin" ? "admin" : "player";
                 if (uuid && (role === "owner" || role === "admin" || role === "player")) {
-                  panelRoles[uuid] = role;
+                  panelRoles[uuid] = accountRole;
                 }
+                panelAccounts.push({
+                  id: String(r.id ?? ""),
+                  minecraftName: String(r.minecraft_name ?? ""),
+                  minecraftUuid: uuid || null,
+                  role: accountRole,
+                });
               }
+              panelAccounts.sort((a, b) => a.minecraftName.localeCompare(b.minecraftName));
             }
-            setData({ server: mapServerRow(s, players), players, social: SAMPLE_DATA.social, panelRoles });
+            setData({ server: mapServerRow(s, players), players, social: SAMPLE_DATA.social, panelRoles, panelAccounts });
             if (!silent) setLoading(false);
             return;
           }
@@ -421,7 +436,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
           console.warn("Supabase players query failed:", playersRes.error?.message);
           if (!silent) showToast("Could not load live player data from Supabase — showing an empty list, not demo data.", "warn");
           const s = serverRes.data as Record<string, unknown> | null;
-          setData({ server: mapServerRow(s, []), players: [], social: SAMPLE_DATA.social, panelRoles: {} });
+          setData({ server: mapServerRow(s, []), players: [], social: SAMPLE_DATA.social, panelRoles: {}, panelAccounts: [] });
           if (!silent) setLoading(false);
           return;
         }
@@ -445,7 +460,18 @@ export function DataProvider({ children }: { children: ReactNode }) {
         ...demoRoles,
         ...(demoOwner ? { [demoOwner.uuid]: "owner" as Role } : {}),
       };
-      setData({ ...demo, players, panelRoles });
+      // Demo accounts list: every player with a panel role (owner + any
+      // demo-added admins). Demo Add Admin only changes local roles.
+      const panelAccounts: PanelAccount[] = players
+        .filter((p) => panelRoles[p.uuid])
+        .map((p) => ({
+          id: p.uuid,
+          minecraftName: p.name,
+          minecraftUuid: p.uuid,
+          role: panelRoles[p.uuid],
+        }))
+        .sort((a, b) => a.minecraftName.localeCompare(b.minecraftName));
+      setData({ ...demo, players, panelRoles, panelAccounts });
     } finally {
       // Silent (Realtime-triggered) refetches must never flash the page's
       // loading state — they only refresh data that is already on screen.
@@ -653,10 +679,13 @@ export function DataProvider({ children }: { children: ReactNode }) {
   );
 
   const setPanelRole = useCallback(
-    async (user: SessionUser, target: Player, role: "admin" | "player") => {
+    async (user: SessionUser, target: { uuid: string; name: string; accountId?: string }, role: "admin" | "player") => {
       // Owner-only — the UI hides this from everyone else, and RLS + the
       // profiles_role_guard trigger enforce it server-side (a normal admin
       // gets 0 rows back / a trigger error, never a silent promotion).
+      // Role 'player' means the admin's login is REVOKED (see lib/auth.tsx)
+      // — it is not a normal-user view, because normal players cannot log
+      // in at all anymore.
       if (!isOwnerRole(user.role)) {
         showToast("Only the Owner can change panel roles.", "warn");
         return;
@@ -668,27 +697,88 @@ export function DataProvider({ children }: { children: ReactNode }) {
         const demoRoles = loadDemoRoles();
         demoRoles[target.uuid] = role;
         saveDemoRoles(demoRoles);
-        showToast(`Demo: ${target.name} is now ${role === "admin" ? "an admin" : "a normal player"} (local only, not saved).`, "success");
+        showToast(`Demo: ${target.name} is now ${role === "admin" ? "an admin" : "a revoked admin (cannot log in)"} (local only, not saved).`, "success");
         await load();
         return;
       }
-      const { data: updated, error } = await sb
-        .from("profiles")
-        .update({ role })
-        .eq("minecraft_uuid", target.uuid)
-        .select("id");
+      // Identify the profiles row by its id when known (Admins page —
+      // the account may not be linked to a Minecraft player yet),
+      // otherwise by the linked Minecraft UUID (player detail page).
+      const query = sb.from("profiles").update({ role });
+      const { data: updated, error } = await (target.accountId
+        ? query.eq("id", target.accountId)
+        : query.eq("minecraft_uuid", target.uuid)
+      ).select("id");
       if (error) {
         showToast(`Could not change role: ${error.message}`, "warn");
         return;
       }
       if (!updated || updated.length === 0) {
-        showToast(`${target.name} has no panel account yet — ask them to sign up first, then promote them here.`, "warn");
+        showToast(`${target.name} has no panel account yet — create one from the Admins page.`, "warn");
         return;
       }
-      showToast(`${target.name} is now ${role === "admin" ? "an admin" : "a normal player"}.`, "success");
+      showToast(
+        role === "admin"
+          ? `${target.name} is now an admin — they can log in.`
+          : `${target.name}'s admin access was removed — they can no longer log in.`,
+        "success",
+      );
       await load();
     },
     [load],
+  );
+
+  /** Owner-only: create a NEW admin account (Minecraft username +
+   * password) via the server route POST /api/admin/create-admin, which
+   * uses the service-role key to create the Auth user + profiles row.
+   * The route verifies the caller is the Owner — this function only
+   * passes the caller's access token along. Returns an error string or
+   * null on success. In demo mode the account is simulated locally. */
+  const createAdminAccount = useCallback(
+    async (user: SessionUser, username: string, password: string): Promise<string | null> => {
+      if (!isOwnerRole(user.role)) {
+        return "Only the Owner can create admin accounts.";
+      }
+      const sb = getSupabase();
+      if (!sb) {
+        // Demo mode: simulate — add the player to the local demo roles
+        // as admin so the Admins page shows them. Nothing real is made.
+        const target = data?.players.find((p) => p.name.toLowerCase() === username.trim().toLowerCase());
+        if (!target) return `Demo: no player named "${username.trim()}" in the demo data.`;
+        const demoRoles = loadDemoRoles();
+        demoRoles[target.uuid] = "admin";
+        saveDemoRoles(demoRoles);
+        showToast(`Demo: ${target.name} is now an admin (local only, not saved).`, "success");
+        await load();
+        return null;
+      }
+      const { data: sessionData } = await sb.auth.getSession();
+      const token = sessionData.session?.access_token;
+      if (!token) return "Your session expired — sign in again.";
+      let res: Response;
+      try {
+        res = await fetch("/api/admin/create-admin", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+          body: JSON.stringify({ username: username.trim(), password }),
+        });
+      } catch {
+        return "Could not reach the server — check your connection and try again.";
+      }
+      let payload: { ok?: boolean; error?: string } = {};
+      try {
+        payload = (await res.json()) as { ok?: boolean; error?: string };
+      } catch {
+        return `Server error (HTTP ${res.status}).`;
+      }
+      if (!res.ok || !payload.ok) {
+        return payload.error ?? `Server error (HTTP ${res.status}).`;
+      }
+      showToast(`Admin account created for ${username.trim()} — share the password with them securely.`, "success");
+      await load();
+      return null;
+    },
+    [data, load],
   );
 
   const submitServerAction = useCallback(
@@ -724,8 +814,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
   );
 
   const value = useMemo<StoreCtx>(
-    () => ({ data, loading, refresh: load, submitAdminAction, sendConsoleCommand, setPanelRole, submitServerAction, consoleHistory }),
-    [data, loading, load, submitAdminAction, sendConsoleCommand, setPanelRole, submitServerAction, consoleHistory],
+    () => ({ data, loading, refresh: load, submitAdminAction, sendConsoleCommand, setPanelRole, createAdminAccount, submitServerAction, consoleHistory }),
+    [data, loading, load, submitAdminAction, sendConsoleCommand, setPanelRole, createAdminAccount, submitServerAction, consoleHistory],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

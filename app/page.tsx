@@ -115,7 +115,8 @@ export default function LandingPage() {
       </div>
 
       <p className="small muted center mt">
-        Chyrx Admin Panel — sign in with your Minecraft username to manage the server.
+        Chyrx Admin Panel — only admins can log in. Admin accounts are created by the Owner; normal players see
+        this page only.
       </p>
     </div>
   );

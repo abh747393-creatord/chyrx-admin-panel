@@ -149,6 +149,7 @@ const NAV = [
   { href: "/economy", label: "Economy" },
   { href: "/social", label: "Social Media" },
   { href: "/console", label: "Console", adminOnly: true },
+  { href: "/admins", label: "Admins", ownerOnly: true },
 ];
 
 export function Shell({ children }: { children: React.ReactNode }) {
@@ -158,7 +159,11 @@ export function Shell({ children }: { children: React.ReactNode }) {
 
   if (!user) return <>{children}</>;
 
+  // The panel is ADMIN-ONLY (2026-12-11): every signed-in user is an
+  // admin or the owner — normal players cannot log in at all, so there
+  // is no "own profile only" view and no My Profile link anymore.
   const isAdmin = isAdminRole(user.role);
+  const isOwner = user.role === "owner";
   return (
     <div className="layout">
       <aside className="sidebar">
@@ -171,26 +176,15 @@ export function Shell({ children }: { children: React.ReactNode }) {
           </div>
         </div>
         <nav>
-          {NAV.filter((n) => !n.adminOnly || isAdmin).map((n) => (
+          {NAV.filter((n) => (!n.adminOnly || isAdmin) && (!(n as { ownerOnly?: boolean }).ownerOnly || isOwner)).map((n) => (
             <Link key={n.href} href={n.href} className={`nav-link ${pathname === n.href ? "active" : ""}`}>
               {n.label}
             </Link>
           ))}
-          {isAdmin ? null : (
-            <>
-              <div className="nav-section">Your Player</div>
-              <Link
-                href={user.minecraftUuid ? `/players/${user.minecraftUuid}` : "/dashboard"}
-                className={`nav-link ${pathname.startsWith("/players/") ? "active" : ""}`}
-              >
-                My Profile
-              </Link>
-            </>
-          )}
         </nav>
         <div className="sidebar-foot">
           <div>
-            {user.name} · {isAdmin ? "Admin" : "Player"}
+            {user.name} · {isOwner ? "Owner" : "Admin"}
           </div>
           <div className="small">{demoMode ? "DEMO MODE" : "Live (Supabase)"}</div>
           <button
@@ -217,8 +211,12 @@ export function Shell({ children }: { children: React.ReactNode }) {
   );
 }
 
-/** Client-side route guard. Non-admins are redirected away from admin pages. */
-export function RequireAuth({ adminOnly = false, children }: { adminOnly?: boolean; children: React.ReactNode }) {
+/** Client-side route guard. Non-admins are redirected away from admin pages.
+ * The panel is admin-only: `adminOnly` pages need role admin/owner, and
+ * `ownerOnly` pages need role owner. A signed-in user is always an admin
+ * or the owner (login refuses anyone else — see lib/auth.tsx), so these
+ * are safety nets on top of the login check. */
+export function RequireAuth({ adminOnly = false, ownerOnly = false, children }: { adminOnly?: boolean; ownerOnly?: boolean; children: React.ReactNode }) {
   const { user, loading } = useAuth();
   const router = useRouter();
   useEffect(() => {
@@ -227,11 +225,16 @@ export function RequireAuth({ adminOnly = false, children }: { adminOnly?: boole
       router.replace("/login");
       return;
     }
+    if (ownerOnly && user.role !== "owner") {
+      router.replace("/dashboard");
+      return;
+    }
     if (adminOnly && !isAdminRole(user.role)) {
       router.replace("/dashboard");
     }
-  }, [user, loading, adminOnly, router]);
+  }, [user, loading, adminOnly, ownerOnly, router]);
   if (loading || !user) return <p className="muted">Loading…</p>;
+  if (ownerOnly && user.role !== "owner") return <p className="muted">Redirecting…</p>;
   if (adminOnly && !isAdminRole(user.role)) return <p className="muted">Redirecting…</p>;
   return <>{children}</>;
 }

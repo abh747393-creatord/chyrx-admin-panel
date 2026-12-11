@@ -4,7 +4,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useParams, useRouter } from "next/navigation";
+import Link from "next/link";
+import { useParams } from "next/navigation";
 import { ConfirmModal, PlayerAvatar, RankBadge, RequireAuth, OnlineDot } from "@/components/ui";
 import { useAuth } from "@/lib/auth";
 import { useData } from "@/lib/store";
@@ -125,7 +126,6 @@ export default function PlayerDetailPage() {
   const uuid = String(params.uuid);
   const { user } = useAuth();
   const { data, loading, refresh, setPanelRole, submitAdminAction } = useData();
-  const router = useRouter();
 
   const [balanceInput, setBalanceInput] = useState("");
   const [balanceMode, setBalanceMode] = useState<"set" | "give" | "take">("set");
@@ -158,20 +158,9 @@ export default function PlayerDetailPage() {
   const player = data?.players.find((p) => p.uuid === uuid) ?? null;
   const isAdmin = isAdminRole(user?.role);
   const isOwner = isOwnerRole(user?.role);
-  const isOwn = user?.minecraftUuid === uuid;
   /** This player's panel role (owner/admin/player), or undefined when
    * they have no panel account yet. */
   const panelRole = player ? data?.panelRoles[player.uuid] : undefined;
-
-  // Non-admin users may only view their own profile. Users whose
-  // profiles.minecraft_uuid is not linked yet have no own profile to go to,
-  // so send them to the dashboard instead of stranding them on
-  // "Redirecting…" forever.
-  useEffect(() => {
-    if (!loading && user && !isAdmin && (!user.minecraftUuid || uuid !== user.minecraftUuid)) {
-      router.replace(user.minecraftUuid ? `/players/${user.minecraftUuid}` : "/dashboard");
-    }
-  }, [loading, user, isAdmin, uuid, router]);
 
   useEffect(() => {
     if (player) {
@@ -185,20 +174,19 @@ export default function PlayerDetailPage() {
 
   if (loading || !data) {
     return (
-      <RequireAuth>
+      <RequireAuth adminOnly>
         <p className="muted">Loading player…</p>
       </RequireAuth>
     );
   }
   if (!player) {
     return (
-      <RequireAuth>
+      <RequireAuth adminOnly>
         <h1>Player not found</h1>
         <p className="muted">No player with UUID {uuid} in the current data.</p>
       </RequireAuth>
     );
   }
-  if (!isAdmin && !isOwn) return <RequireAuth><p className="muted">Redirecting…</p></RequireAuth>;
 
   async function run(action: AdminActionType, details: Record<string, unknown>) {
     if (!user) return;
@@ -243,7 +231,7 @@ export default function PlayerDetailPage() {
   };
 
   return (
-    <RequireAuth>
+    <RequireAuth adminOnly>
       <div className="page-head">
         <h1>
           <span style={{ display: "inline-flex", alignItems: "center", gap: 12 }}>
@@ -259,12 +247,6 @@ export default function PlayerDetailPage() {
           {refreshedAt ? <span className="muted small">Updated {refreshedAt}</span> : null}
         </span>
       </div>
-
-      {!isAdmin && (
-        <div className="banner demo">
-          You are viewing your own profile. Admin edit controls are hidden — only admins can change player data.
-        </div>
-      )}
 
       <div className="grid grid-2">
         <div className="card">
@@ -616,8 +598,8 @@ export default function PlayerDetailPage() {
             <div style={{ borderTop: "1px solid var(--border)", marginTop: 16, paddingTop: 16 }}>
               <h3>Panel Access</h3>
               <p className="small muted">
-                Only the Owner can grant panel access. The player must have a panel account first — ask them to
-                sign up with their Minecraft username, then promote them here. Current panel role:{" "}
+                Only the Owner can grant panel access. Accounts are created on the{" "}
+                <Link href="/admins">Admins page</Link> — there is no self-signup. Current panel role:{" "}
                 <strong>{panelRole ?? "no account"}</strong>.
               </p>
               {panelRole === "admin" ? (
@@ -627,7 +609,7 @@ export default function PlayerDetailPage() {
                   onClick={() =>
                     askConfirm({
                       title: "Remove Admin",
-                      message: `Remove admin panel access from ${player.name}? They will go back to a normal player (own profile only).`,
+                      message: `Remove admin panel access from ${player.name}? They will no longer be able to log in.`,
                       confirmLabel: "Remove Admin",
                       danger: true,
                       run: () => {
@@ -645,7 +627,7 @@ export default function PlayerDetailPage() {
                   onClick={() =>
                     askConfirm({
                       title: "Make Admin",
-                      message: `Give ${player.name} admin panel access? They will be able to manage players, use the console and run admin actions.`,
+                      message: `Give ${player.name} admin panel access? They will be able to log in and manage players, use the console and run admin actions.`,
                       confirmLabel: "Make Admin",
                       run: () => {
                         if (user) void setPanelRole(user, player, "admin");
@@ -656,7 +638,7 @@ export default function PlayerDetailPage() {
                   Make Admin
                 </button>
               )}
-              {!panelRole && <p className="small muted">No panel account yet — this player has not signed up.</p>}
+              {!panelRole && <p className="small muted">No panel account yet — create one from the Admins page first.</p>}
             </div>
           )}
         </div>

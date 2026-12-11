@@ -2,9 +2,15 @@
 // otherwise a clearly-labelled DEMO MODE login. Demo is never presented as
 // real auth.
 //
+// ADMIN-ONLY login (2026-12-11) — there is NO signup here. Accounts are
+// created only by the Owner (Admins page → /api/admin/create-admin). A
+// normal player cannot log in at all; they only see the public landing
+// page. A revoked admin (profiles.role = 'player') is refused with
+// "Access denied — only admins can log in".
+//
 // The username is mapped to a synthetic Supabase Auth email behind the
-// scenes (`<username>@chyrx.local` — see lib/auth.tsx); the password is the
-// Supabase Auth password. No email is ever asked for or shown.
+// scenes (`<username>@chyrx.local` — see lib/usernames.ts); the password is
+// the Supabase Auth password. No email is ever asked for or shown.
 "use client";
 
 import { useEffect, useState } from "react";
@@ -13,17 +19,12 @@ import Link from "next/link";
 import { useAuth } from "@/lib/auth";
 import { isSupabaseConfigured } from "@/lib/supabase";
 
-type Mode = "signin" | "signup";
-
 export default function LoginPage() {
-  const { user, loading, demoMode, loginDemo, loginSupabase, signupSupabase } = useAuth();
+  const { user, loading, demoMode, loginDemo, loginSupabase } = useAuth();
   const router = useRouter();
-  const [mode, setMode] = useState<Mode>("signin");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
-  const [confirmPassword, setConfirmPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -33,45 +34,14 @@ export default function LoginPage() {
   if (loading) return <p className="muted center mt">Loading…</p>;
   if (user) return null;
 
-  function switchMode(next: Mode) {
-    setMode(next);
-    setError(null);
-    setNotice(null);
-    setConfirmPassword("");
-  }
-
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
-    setNotice(null);
-    if (mode === "signup" && password !== confirmPassword) {
-      setError("Passwords do not match.");
-      return;
-    }
     setBusy(true);
-    if (mode === "signin") {
-      const err = await loginSupabase(username, password);
-      setBusy(false);
-      if (err) setError(err);
-      else router.replace("/dashboard");
-      return;
-    }
-    const { error: err, needsConfirmation } = await signupSupabase(username, password);
+    const err = await loginSupabase(username, password);
     setBusy(false);
-    if (err) {
-      setError(err);
-      return;
-    }
-    if (needsConfirmation) {
-      setNotice(
-        "Account created, but Supabase email confirmation is ON — the login address can't receive mail, " +
-          "so the account can't sign in yet. Turn OFF email confirmation in Supabase (Auth → Providers → Email) " +
-          "or confirm the user in Authentication → Users, then sign in.",
-      );
-      setMode("signin");
-      return;
-    }
-    router.replace("/dashboard");
+    if (err) setError(err);
+    else router.replace("/dashboard");
   }
 
   return (
@@ -89,20 +59,17 @@ export default function LoginPage() {
               authentication. Set <code>NEXT_PUBLIC_SUPABASE_URL</code> and{" "}
               <code>NEXT_PUBLIC_SUPABASE_ANON_KEY</code> to enable real login.
             </div>
-            <button className="btn-primary" style={{ width: "100%", marginBottom: 10 }} onClick={() => { loginDemo("admin"); router.replace("/dashboard"); }}>
+            <button className="btn-primary" style={{ width: "100%", marginBottom: 10 }} onClick={() => { loginDemo(); router.replace("/dashboard"); }}>
               Login as Owner (Demo — Rocky)
             </button>
-            <button style={{ width: "100%" }} onClick={() => { loginDemo("player"); router.replace("/dashboard"); }}>
-              Login as Player (Demo)
-            </button>
             <p className="small muted center mt">
-              Demo owner sees everything, including role controls. Demo player sees only their own profile, the dashboard, server details and
-              social pages — no players list, no console, no edit controls.
+              Demo owner sees everything, including the Admins page. There is no player login — only admins can
+              log in, and admin accounts are created by the Owner.
             </p>
           </>
         ) : (
           <>
-            <h2>{mode === "signin" ? "Sign in" : "Create account"}</h2>
+            <h2>Sign in</h2>
             <form onSubmit={handleSubmit}>
               <div className="field">
                 <label htmlFor="username">Minecraft Username</label>
@@ -125,57 +92,18 @@ export default function LoginPage() {
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   required
-                  autoComplete={mode === "signin" ? "current-password" : "new-password"}
+                  autoComplete="current-password"
                   minLength={6}
                 />
               </div>
-              {mode === "signup" && (
-                <div className="field">
-                  <label htmlFor="confirm-password">Confirm Password</label>
-                  <input
-                    id="confirm-password"
-                    type="password"
-                    value={confirmPassword}
-                    onChange={(e) => setConfirmPassword(e.target.value)}
-                    required
-                    autoComplete="new-password"
-                    minLength={6}
-                  />
-                </div>
-              )}
               {error && <p className="error">{error}</p>}
-              {notice && <p className="small center mt">{notice}</p>}
               <button className="btn-primary" type="submit" disabled={busy} style={{ width: "100%" }}>
-                {busy
-                  ? mode === "signin"
-                    ? "Signing in…"
-                    : "Creating account…"
-                  : mode === "signin"
-                    ? "Sign in"
-                    : "Create account"}
+                {busy ? "Signing in…" : "Sign in"}
               </button>
             </form>
             <p className="small muted center mt">
-              {mode === "signin" ? (
-                <>
-                  No account yet?{" "}
-                  <a href="#" onClick={(e) => { e.preventDefault(); switchMode("signup"); }}>
-                    Create one with your Minecraft username
-                  </a>
-                </>
-              ) : (
-                <>
-                  Already have an account?{" "}
-                  <a href="#" onClick={(e) => { e.preventDefault(); switchMode("signin"); }}>
-                    Back to sign in
-                  </a>
-                </>
-              )}
-            </p>
-            <p className="small muted center">
-              Login uses your Minecraft username and password. Accounts live in Supabase Auth and roles in the{" "}
-              <code>profiles</code> table. New accounts are normal players — only an admin can grant admin. See
-              DEPLOY.md.
+              Only admins can log in. Admin accounts are created by the Owner — ask the Owner for access. There
+              is no self-signup.
             </p>
           </>
         )}

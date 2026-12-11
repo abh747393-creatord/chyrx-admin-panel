@@ -68,15 +68,29 @@ export interface SocialInfo {
   kick: { handle: string; url: string };
 }
 
+/** One panel account (Supabase Auth user + `profiles` row). The Admins
+ * page lists these so the Owner can manage who can log in. Role
+ * 'player' means a REVOKED admin — they cannot log in (see lib/auth.tsx).
+ * The Admins page itself is owner-only; role changes are enforced by
+ * the profiles_role_guard trigger + RLS. */
+export interface PanelAccount {
+  id: string;
+  minecraftName: string;
+  minecraftUuid: string | null;
+  role: Role;
+}
+
 export interface PanelData {
   server: ServerInfo;
   players: Player[];
   social: SocialInfo;
   /** Panel role per Minecraft UUID (from `profiles`, keyed by
-   * minecraft_uuid). Only the signed-in user's own row is visible to a
-   * normal player (RLS); admins/owner see all rows. Empty in demo mode
+   * minecraft_uuid). Admins/owner see all rows. Empty in demo mode
    * except the demo owner's own entry. */
   panelRoles: Record<string, Role>;
+  /** All panel accounts (from `profiles`). Owner-only; empty for
+   * non-owners and in demo mode except the demo owner. */
+  panelAccounts: PanelAccount[];
 }
 
 export type Role = "owner" | "admin" | "player";
@@ -96,7 +110,7 @@ export interface SessionUser {
   email: string;
   name: string;
   role: Role;
-  /** Linked Minecraft UUID (for non-admin users this is their own player). */
+  /** Linked Minecraft UUID (the admin's in-game player, when known). */
   minecraftUuid: string | null;
 }
 

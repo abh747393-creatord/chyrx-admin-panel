@@ -51,7 +51,9 @@ export function ServerPowerControls({ compact = false }: { compact?: boolean }) 
   const [pending, setPending] = useState<ServerActionType | null>(null);
   const [busy, setBusy] = useState(false);
 
-  // Admin-only: hidden (not just disabled) for normal players.
+  // Admin-only: hidden (not just disabled) for anyone without an admin
+  // role. (Every signed-in user is an admin or the owner — normal players
+  // cannot log in — but the check stays as a safety net.)
   if (!isAdminRole(user?.role)) return null;
 
   const online = data?.server.online ?? false;
