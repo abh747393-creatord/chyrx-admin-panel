@@ -68,8 +68,15 @@ create table if not exists public.server_status (
   version text not null default 'Purpur 26.3',
   motd text not null default '',
   plugins jsonb not null default '[]'::jsonb,
+  -- World seed (from level.dat, read by the VPS sync). Added 2026-12-11
+  -- so the Server Details page can show it; the panel falls back to the
+  -- verified constant in lib/store.tsx until a sync has populated it.
+  seed text not null default '',
   updated_at timestamptz not null default now()
 );
+-- The seed column was added after the first deploy — add it to existing
+-- databases too (safe to re-run).
+alter table public.server_status add column if not exists seed text not null default '';
 
 -- --------------------------------------------------------- console_commands
 -- Panel inserts rows (status 'queued'); the VPS relay executes them on the

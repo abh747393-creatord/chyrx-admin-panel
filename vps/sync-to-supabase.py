@@ -341,7 +341,12 @@ def clans_by_uuid():
 # ---------------------------------------------------------------- plugins
 
 def plugin_list():
-    """Plugin name+version list, cached for 1h (jars rarely change)."""
+    """Plugin name+version list, cached for 1h (jars rarely change).
+
+    Reads plugin.yml first, then paper-plugin.yml — newer Paper plugins
+    (e.g. Chunky 1.5.66) ship ONLY paper-plugin.yml, and reading
+    plugin.yml alone left their version as "?". A version that still
+    cannot be determined is reported as "N/A", never "?"."""
     cache = ADMIN_DIR / ".cache_plugins.json"
     try:
         if cache.exists() and time.time() - cache.stat().st_mtime < 3600:
@@ -350,13 +355,22 @@ def plugin_list():
         pass
     plugins = []
     for jar in sorted((MC / "plugins").glob("*.jar")):
+        yml = None
         try:
             with zipfile.ZipFile(jar) as zf:
-                yml = yaml.safe_load(zf.read("plugin.yml")) or {}
-            plugins.append({"name": str(yml.get("name", jar.stem)),
-                            "version": str(yml.get("version", "?"))})
+                for candidate in ("plugin.yml", "paper-plugin.yml"):
+                    try:
+                        yml = yaml.safe_load(zf.read(candidate)) or {}
+                        break
+                    except KeyError:
+                        continue
         except Exception:  # noqa: BLE001
-            plugins.append({"name": jar.stem, "version": "?"})
+            yml = None
+        if yml:
+            plugins.append({"name": str(yml.get("name", jar.stem)),
+                            "version": str(yml.get("version", "N/A"))})
+        else:
+            plugins.append({"name": jar.stem, "version": "N/A"})
     try:
         ADMIN_DIR.mkdir(parents=True, exist_ok=True)
         cache.write_text(json.dumps(plugins))
@@ -774,9 +788,31 @@ def push_to_supabase(snapshot):
            "players_online": s["playersOnline"],
            "max_players": s["maxPlayers"], "uptime": s["uptime"],
            "version": s["version"], "motd": s["motd"],
-           "plugins": s["plugins"],
+           "plugins": s["plugins"], "seed": s.get("seed", ""),
            "updated_at": datetime.now(timezone.utc).isoformat()}
-    status, _ = sb_request("POST", "server_status?on_conflict=id", [row])
+    try:
+        status, _ = sb_request("POST", "server_status?on_conflict=id", [row])
+    except urllib.error.HTTPError as exc:
+        # The `seed` column was added to schema.sql on 2026-12-11; until
+        # that ALTER TABLE is run on the live DB, PostgREST rejects the
+        # upsert (PGRST204: could not find the 'seed' column). Retry
+        # without the seed so the sync keeps working — the panel falls
+        # back to the verified constant in the meantime.
+        body = ""
+        if exc.code == 400:
+            try:
+                body = exc.read().decode()[:300]
+            except Exception:  # noqa: BLE001
+                body = ""
+        if "seed" in body:
+            log("server_status.seed column missing on live DB — retrying "
+                "without seed (run the ALTER TABLE in schema.sql)")
+            row.pop("seed", None)
+            status, _ = sb_request("POST", "server_status?on_conflict=id", [row])
+        else:
+            if body:
+                log(f"server_status upsert failed: HTTP {exc.code} {body}")
+            raise
     log(f"Supabase server_status upsert: HTTP {status}")
 
 

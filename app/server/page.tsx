@@ -77,7 +77,7 @@ export default function ServerPage() {
                 <dd>{data.server.uptime || "—"}</dd>
                 <dt>World seed</dt>
                 <dd>
-                  <code>{data.server.seed}</code>
+                  <code>{data.server.seed || "—"}</code>
                 </dd>
                 <dt>Last sync</dt>
                 <dd>{data.server.lastSync ? new Date(data.server.lastSync).toLocaleString() : "—"}</dd>

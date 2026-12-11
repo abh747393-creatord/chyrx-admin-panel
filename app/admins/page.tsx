@@ -117,7 +117,9 @@ export default function AdminsPage() {
       </div>
 
       <div className="card mt">
-        <h2 style={{ marginTop: 0 }}>Admin accounts ({accounts.length})</h2>
+        <h2 style={{ marginTop: 0 }}>
+          {loading || !data ? "Admin accounts" : `Admin accounts (${accounts.length})`}
+        </h2>
         {loading || !data ? (
           <p className="muted">Loading…</p>
         ) : accounts.length === 0 ? (

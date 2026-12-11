@@ -14,6 +14,7 @@ import { Send, Trash2 } from "lucide-react";
 import { PageHead, RequireAuth } from "@/components/ui";
 import { useAuth } from "@/lib/auth";
 import { useData, type ConsoleEntry } from "@/lib/store";
+import { formatConsoleOutput } from "@/lib/console-format";
 import { completeWord, getSuggestions } from "@/lib/console-suggest";
 
 const SAFE_COMMANDS = ["list", "tps", "say", "time set day", "weather clear", "save-all"];
@@ -28,6 +29,12 @@ export default function ConsolePage() {
   const [open, setOpen] = useState(false);
   const logRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+
+  // Rank prefixes are glued onto player names in the server's /list
+  // output ("OWNERRockyXreal") — formatConsoleOutput inserts the
+  // missing space for display only; the stored output is untouched.
+  const playerNames = useMemo(() => (data?.players ?? []).map((p) => p.name), [data]);
+  const formatOutput = (output: string) => formatConsoleOutput(output, playerNames);
 
   const suggestions = useMemo(
     () => getSuggestions(input, data?.players ?? []),
@@ -123,7 +130,7 @@ export default function ConsolePage() {
           {log.map((entry, i) => (
             <div key={i}>
               <div className="cmd">&gt; {entry.command}</div>
-              <div className={entry.status === "blocked" ? "err" : "out"}>{entry.output}</div>
+              <div className={entry.status === "blocked" ? "err" : "out"}>{formatOutput(entry.output)}</div>
             </div>
           ))}
           {busy && <div className="out">Waiting for relay…</div>}
@@ -216,7 +223,7 @@ export default function ConsolePage() {
                       </span>
                     </td>
                     <td className="small" style={{ maxWidth: 420, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                      {h.output}
+                      {formatOutput(h.output)}
                     </td>
                     <td className="small">{new Date(h.at).toLocaleString()}</td>
                   </tr>

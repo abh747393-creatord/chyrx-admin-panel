@@ -12,7 +12,7 @@ Two modes:
      (list / tps / plugins) - never eco/op/ban from a test run.
 
   2. LIVE MODE (SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY set):
-     Polls Supabase every 10s for:
+     Polls Supabase every 2s for:
        - console_commands rows with status='queued'
            (id, command, issued_by, issued_by_name, status, output,
             created_at, completed_at)
@@ -22,6 +22,9 @@ Two modes:
             status, result, created_at)
          -> maps the action to a real in-game command, runs it, stores
            the result.
+     Plus a once-a-minute sweep that marks rows stuck 'queued' (or a
+     console command stuck 'running' after a relay crash) for > 10
+     minutes as 'failed', so no command sits "queued" forever.
      Runs as a long-lived process (systemd service) or one-shot poll
      with --once.
 
@@ -69,7 +72,7 @@ import subprocess
 import time
 import urllib.request
 import urllib.error
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 MC = Path("/opt/minecraft")
@@ -176,6 +179,49 @@ def update_row(table, row_id, fields):
                body=fields, params={"id": f"eq.{row_id}"})
 
 
+# Stale-row guard (2026-12-11 audit): a console command / admin action
+# that sits 'queued' for more than STALE_MINUTES never completes on its
+# own — and a console command stuck at 'running' (relay crashed between
+# the 'running' update and the result) is invisible to the normal poll,
+# which only fetches 'queued' rows. Mark such rows 'failed' with a clear
+# timeout message so the panel never shows a command "queued" for hours.
+# 10 minutes is far above any real relay latency (a `list` round-trip is
+# ~4s; run_console_command itself waits at most 3s), so no live command
+# is ever expired by mistake.
+STALE_MINUTES = 10
+
+
+def expire_stale_rows():
+    """Mark console_commands / admin_actions rows stuck 'queued' (or a
+    console command stuck 'running') for > STALE_MINUTES as failed."""
+    cutoff = (datetime.now(timezone.utc) - timedelta(minutes=STALE_MINUTES)).isoformat()
+    for table, statuses in (("console_commands", ("queued", "running")),
+                            ("admin_actions", ("queued",))):
+        try:
+            _s, rows = sb_request("GET", table, params={
+                "select": "id,command,action",
+                "status": f"in.({','.join(statuses)})",
+                "created_at": f"lt.{cutoff}",
+                "limit": "50",
+            })
+            for row in rows or []:
+                rid = row["id"]
+                label = row.get("command") or row.get("action") or table
+                fields = {
+                    "status": "failed",
+                    ("output" if table == "console_commands" else "result"):
+                        f"Expired — no result after {STALE_MINUTES} minutes "
+                        f"(relay never picked it up or crashed mid-run). "
+                        f"Re-issue the command if still needed.",
+                }
+                if table == "console_commands":
+                    fields["completed_at"] = datetime.now(timezone.utc).isoformat()
+                update_row(table, rid, fields)
+                log(f"expired stale {table} #{rid}: {label!r}")
+        except Exception as exc:  # noqa: BLE001
+            log(f"stale-row sweep failed for {table}: {exc}")
+
+
 # ---------------------------------------------------------------- actions
 
 # Actions the panel offers but which have no in-game command to run.
@@ -256,9 +302,13 @@ def action_to_command(action, target_name, details):
     if action == "deop":
         return f"deop {target_name}"
     if action == "kick":
-        # /kick <player> <reason> — the reason shows on the kicked
-        # player's disconnect screen. Empty reason = plain kick.
-        return f"kick {target_name} {reason}".strip()
+        # minecraft:kick <player> <reason> — vanilla kick, NOT bare /kick.
+        # Bare /kick is intercepted by AdvancedBan, which refuses to kick
+        # OP/exempt players ("You are not able to kick ..."). The vanilla
+        # namespaced kick disconnects any player including OPs. The reason
+        # shows on the kicked player's disconnect screen. Empty reason =
+        # plain kick. Fixed 2026-12-11 after .NotKyin0 (OP) kick failed.
+        return f"minecraft:kick {target_name} {reason}".strip()
     if action == "ban":
         # /ban <player> <reason> — the reason shows when the banned
         # player tries to rejoin. Empty reason = plain ban.
@@ -404,10 +454,15 @@ def live_loop(once=False):
     # 10s), so a `list` round-trip lands in ~4-6s instead of ~12s. 1s would
     # hammer Supabase (each cycle is 2 REST reads); 2s is the balance.
     log("Console relay live mode: polling Supabase every 2s")
+    cycle = 0
     while True:
         try:
             process_console_commands()
             process_admin_actions()
+            cycle += 1
+            # Stale-row sweep once a minute (every 30th 2s cycle).
+            if cycle % 30 == 0:
+                expire_stale_rows()
         except Exception as exc:  # noqa: BLE001
             log(f"poll cycle error: {exc}")
         if once:

@@ -152,7 +152,9 @@ export default function PlayerDetailPage() {
 
   useEffect(() => {
     if (player) {
-      setBalanceInput(String(player.balance));
+      // Balances are money: always 2 decimals, so the raw float from
+      // the database (e.g. 3.5999999046325684) never leaks into the input.
+      setBalanceInput(player.balance.toFixed(2));
       setRankInput(player.group);
       setPlaytimeInput(String(player.playtimeTicks));
       setKillsInput(String(player.kills));
@@ -361,20 +363,24 @@ export default function PlayerDetailPage() {
                 onClick={() => {
                   const v = Number(balanceInput);
                   if (Number.isNaN(v)) return showToast("Enter a valid amount.", "warn");
+                  // Round to cents — the relay gets a clean 2-decimal
+                  // amount, and the confirm text never shows a raw float.
+                  const rounded = Math.round(v * 100) / 100;
+                  const shown = rounded.toFixed(2);
                   const action: AdminActionType =
                     balanceMode === "set" ? "set_balance" : balanceMode === "give" ? "give_balance" : "take_balance";
                   const verb =
                     balanceMode === "set"
-                      ? `Set ${player.name}'s balance to $${v}`
+                      ? `Set ${player.name}'s balance to $${shown}`
                       : balanceMode === "give"
-                        ? `Give $${v} to ${player.name}`
-                        : `Take $${v} from ${player.name}`;
+                        ? `Give $${shown} to ${player.name}`
+                        : `Take $${shown} from ${player.name}`;
                   askConfirm({
                     title: "Balance",
                     message: `${verb}?`,
                     confirmLabel: balanceMode === "set" ? "Set balance" : balanceMode === "give" ? "Give" : "Take",
                     action,
-                    details: { value: v },
+                    details: { value: rounded },
                   });
                 }}
               >

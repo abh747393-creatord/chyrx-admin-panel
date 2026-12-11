@@ -144,6 +144,13 @@ function saveOverrides(o: Record<string, Partial<Player>>) {
   localStorage.setItem(OVERRIDES_KEY, JSON.stringify(o));
 }
 
+/** Verified world seed (level.dat WorldGenSettings.seed — server.properties
+ * `level-seed` is empty, the seed lives in level.dat). Used as the
+ * fallback until the VPS sync populates server_status.seed (see
+ * supabase/schema.sql + vps/sync-to-supabase.py); the live DB value
+ * always wins when present. */
+const WORLD_SEED = "1224275037559159782";
+
 /** Offline placeholder server row — shown in live mode when the
  * server_status row is missing, so demo values are never passed off as live. */
 const OFFLINE_SERVER: PanelData["server"] = {
@@ -176,7 +183,7 @@ function mapServerRow(s: Record<string, unknown> | null, players: Player[]): Pan
     playersOnline: Number(s.players_online ?? players.filter((p) => p.online).length),
     maxPlayers: Number(s.max_players ?? 100),
     uptime: String(s.uptime ?? ""),
-    seed: "",
+    seed: String(s.seed || WORLD_SEED),
     plugins: (s.plugins as PanelData["server"]["plugins"] | null) ?? [],
     lastSync: String(s.updated_at ?? ""),
   };
@@ -368,6 +375,66 @@ function simulateConsole(command: string, data: PanelData | null): string {
   }
 }
 
+/** Reconcile console history loaded from localStorage against Supabase.
+ *
+ * A "queued" entry whose row already finished (done/failed) is updated
+ * in place with the real output; a "queued" entry older than 10 minutes
+ * whose row is still queued (or unreachable) is marked expired so it
+ * never sits "queued" for hours.
+ *
+ * Root cause of the stuck 11:20 "list" (2026-12-11): the Supabase row
+ * actually completed in 11s, but the local entry was saved as "queued"
+ * and never reconciled after the tab reloaded — Realtime only fires on
+ * NEW changes, and the 60s send poll had already given up. Loading the
+ * history now re-checks every queued row id against the live table. */
+const CONSOLE_STALE_MS = 10 * 60 * 1000;
+
+async function reconcileConsoleHistory(entries: ConsoleEntry[]): Promise<ConsoleEntry[]> {
+  const queued = entries.filter((e) => e.status === "queued" && e.id);
+  if (queued.length === 0) return entries;
+  const now = Date.now();
+  const expire = (e: ConsoleEntry): ConsoleEntry => ({
+    ...e,
+    status: "blocked",
+    output: "Expired — no result from the relay after 10 minutes. The command may still have run; check the server console.",
+  });
+  const sb = getSupabase();
+  if (!sb) {
+    // Demo mode (no Supabase): expire old queued entries locally.
+    return entries.map((e) =>
+      e.status === "queued" && now - new Date(e.at).getTime() > CONSOLE_STALE_MS ? expire(e) : e,
+    );
+  }
+  try {
+    const ids = queued.map((e) => e.id as string);
+    const { data: rows } = await sb
+      .from("console_commands")
+      .select("id, status, output, completed_at, created_at")
+      .in("id", ids);
+    const byId = new Map(
+      ((rows as Record<string, unknown>[] | null) ?? []).map((r) => [String(r.id), r]),
+    );
+    return entries.map((e) => {
+      if (e.status !== "queued" || !e.id) return e;
+      const row = byId.get(e.id);
+      if (row) {
+        const st = String(row.status ?? "");
+        if (st === "done") {
+          return { ...e, status: "done" as const, output: String(row.output ?? "(no output)"), at: String(row.completed_at ?? row.created_at ?? e.at) };
+        }
+        if (st === "failed") {
+          return { ...e, status: "blocked" as const, output: String(row.output ?? "Relay reported failure."), at: String(row.completed_at ?? row.created_at ?? e.at) };
+        }
+      }
+      // Still queued (or the row is gone): expire if older than 10 min.
+      if (now - new Date(e.at).getTime() > CONSOLE_STALE_MS) return expire(e);
+      return e;
+    });
+  } catch {
+    return entries;
+  }
+}
+
 export function DataProvider({ children }: { children: ReactNode }) {
   const [data, setData] = useState<PanelData | null>(null);
   const [loading, setLoading] = useState(true);
@@ -483,7 +550,23 @@ export function DataProvider({ children }: { children: ReactNode }) {
     void load();
     try {
       const raw = localStorage.getItem(CONSOLE_HISTORY_KEY);
-      if (raw) setConsoleHistory(JSON.parse(raw) as ConsoleEntry[]);
+      if (raw) {
+        const parsed = JSON.parse(raw) as ConsoleEntry[];
+        setConsoleHistory(parsed);
+        // Reconcile stale "queued" entries against Supabase (a row that
+        // already finished updates in place; one older than 10 min with
+        // no result is marked expired) — see reconcileConsoleHistory.
+        void reconcileConsoleHistory(parsed).then((next) => {
+          if (JSON.stringify(next) !== JSON.stringify(parsed)) {
+            setConsoleHistory(next);
+            try {
+              localStorage.setItem(CONSOLE_HISTORY_KEY, JSON.stringify(next));
+            } catch {
+              // ignore
+            }
+          }
+        });
+      }
     } catch {
       // ignore
     }
@@ -661,7 +744,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
             return failed;
           }
         }
-        const timeout: ConsoleEntry = { command: trimmed, output: "Timed out waiting for the relay (60s). Check the VPS relay is running.", at: new Date().toISOString(), status: "blocked" };
+        const timeout: ConsoleEntry = { id: (inserted as { id: string }).id, command: trimmed, output: "Timed out waiting for the relay (60s). Check the VPS relay is running.", at: new Date().toISOString(), status: "blocked" };
         pushHistory(timeout);
         return timeout;
       }

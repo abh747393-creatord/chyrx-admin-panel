@@ -82,13 +82,16 @@ export function OnlineDot({ online }: { online: boolean }) {
 
 /** Live server status pill (topbar). Uses REAL server_status data:
  * Online when the VPS sync reports online, Offline when it reports
- * offline / no data yet. Never fakes a status. */
+ * offline / no data yet. Never fakes a status. While the first load is
+ * still in flight it shows a neutral skeleton — NOT "Connecting…" with
+ * an off-dot, and never a zero state — so the header never flashes a
+ * misleading status while the page content is still loading. */
 export function StatusPill() {
   const { data, loading } = useData();
   if (loading || !data) {
     return (
-      <span className="status-pill">
-        <span className="dot dot-off" /> Connecting…
+      <span className="status-pill" aria-label="Loading server status">
+        <span className="skeleton" style={{ width: 64, height: 12, display: "inline-block" }}>&nbsp;</span>
       </span>
     );
   }

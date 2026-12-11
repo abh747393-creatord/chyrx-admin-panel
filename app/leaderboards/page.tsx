@@ -1,8 +1,10 @@
-// Leaderboards — the same 5 boards as the Island Lobby holograms,
-// Top 10 each, with a podium for the top 3. Computed client-side from
-// the live players data. TOP CLANS follows the in-game script's rule:
-// rank by KDR (kills / deaths; deaths == 0 → KDR = kills), ties broken
-// by total kills.
+// Leaderboards — the same 5 boards as the Island Lobby holograms
+// (Money, Kills, Playtime, Quests, Clans) plus a TOP KDR board that only
+// exists on the panel — the footnote under TOP CLANS mentions KDR ranking
+// and the panel now has the board to match. Top 10 each, with a podium
+// for the top 3. Computed client-side from the live players data.
+// KDR rule (same as the in-game TOP CLANS script): kills / deaths;
+// deaths == 0 → KDR = kills. Ties broken by total kills.
 "use client";
 
 import Link from "next/link";
@@ -16,6 +18,12 @@ interface ClanRow {
   kills: number;
   deaths: number;
   kdr: number;
+}
+
+/** KDR for one player — same rule as the in-game TOP CLANS script:
+ * kills / deaths, deaths == 0 → KDR = kills. */
+function kdrOf(p: Player): number {
+  return p.deaths === 0 ? p.kills : p.kills / p.deaths;
 }
 
 function clanRows(players: Player[]): ClanRow[] {
@@ -136,6 +144,7 @@ export default function LeaderboardsPage() {
   const players = data.players;
   const topMoney = [...players].sort((a, b) => b.balance - a.balance).slice(0, 10);
   const topKills = [...players].sort((a, b) => b.kills - a.kills).slice(0, 10);
+  const topKdr = [...players].sort((a, b) => kdrOf(b) - kdrOf(a) || b.kills - a.kills).slice(0, 10);
   const topPlaytime = [...players].sort((a, b) => b.playtimeTicks - a.playtimeTicks).slice(0, 10);
   const topQuests = [...players].sort((a, b) => b.questPoints - a.questPoints).slice(0, 10);
   const clans = clanRows(players);
@@ -147,6 +156,7 @@ export default function LeaderboardsPage() {
       <div className="grid grid-2">
         <Board title="TOP MONEY" rows={topMoney} empty="No players yet." value={(p) => formatBalance(p.balance)} />
         <Board title="TOP KILLS" rows={topKills} empty="No kills yet." value={(p) => String(p.kills)} />
+        <Board title="TOP KDR" rows={topKdr} empty="No kills yet." value={(p) => kdrOf(p).toFixed(2)} />
         <Board
           title="TOP PLAYTIME"
           rows={topPlaytime}
