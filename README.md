@@ -82,3 +82,7 @@ supabase/schema.sql   Tables + RLS policies
 - The panel never talks to the Minecraft server directly. All writes go through
   Supabase queues; the VPS relay applies them. Dangerous console commands
   (`stop`, `restart`, `op`, `ban`, …) are blocked client-side in the panel.
+
+## Deployment
+
+Deployed on Vercel: `chyrx-admin-panel` (auto-deploys from `main`).
