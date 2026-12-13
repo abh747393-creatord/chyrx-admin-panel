@@ -763,11 +763,11 @@ export function DataProvider({ children }: { children: ReactNode }) {
   // VPS sync/relay writes, but if the Realtime channel drops (network,
   // proxy), the panel would sit on stale data until a manual Refresh —
   // a leaderboard showing old playtime is exactly that symptom. A
-  // silent refetch every 60s (the sync's own cadence) guarantees the
+  // silent refetch every 15s (sync runs every 30s) guarantees the
   // panel self-heals. Silent, so it never flashes the loading state.
   useEffect(() => {
     if (!isSupabaseConfigured || !user) return;
-    const timer = setInterval(() => void load(true), 60000);
+    const timer = setInterval(() => void load(true), 15000);
     return () => clearInterval(timer);
   }, [user, load]);
 

@@ -15,6 +15,7 @@ import {
   Users,
 } from "lucide-react";
 import { OnlineDot, PageHead, RequireAuth, StatCard, StatusPill } from "@/components/ui";
+import { AnnouncementCard } from "@/components/announcement-card";
 import { ServerPowerControls } from "@/components/server-power";
 import { useAuth } from "@/lib/auth";
 import { useData } from "@/lib/store";
@@ -120,6 +121,8 @@ export default function DashboardPage() {
             <StatCard icon={<Activity size={20} />} tone="cyan" value={data.players.length} label="Total Registered Players" sub={`${onlinePlayers.length} online now`} />
             <StatCard icon={<Coins size={20} />} tone="amber" value={formatBalance(totalEconomy)} label="Total Economy Balance" sub={`Across ${data.players.length} players`} />
           </div>
+
+          {isAdmin && <AnnouncementCard />}
 
           <div className="grid grid-2">
             <div className="card">
