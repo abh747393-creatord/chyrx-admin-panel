@@ -24,7 +24,9 @@ import { isAdminRole } from "@/lib/types";
 import {
   buildAnnouncementCommands,
   cleanAnnouncementText,
+  formatAnnouncementText,
   type AnnouncementColour,
+  type AnnouncementSize,
   type AnnouncementStyle,
 } from "@/lib/announcement";
 import {
@@ -60,19 +62,19 @@ const PRESETS: {
   {
     label: "Event Start",
     title: "EVENT START!",
-    subtitle: "Sab players tayyar ho jao",
+    subtitle: "Get ready, everyone",
     colour: "gold",
   },
   {
     label: "Arena Fight",
     title: "ARENA FIGHT!",
-    subtitle: "/warp arena — abhi join karo",
+    subtitle: "Join with /warp arena",
     colour: "red",
   },
   {
     label: "Welcome",
-    title: "WELCOME TO CHYRX!",
-    subtitle: "Java + Bedrock Crossplay",
+    title: "WELCOME!",
+    subtitle: "Welcome to Chyrx",
     colour: "aqua",
   },
 ];
@@ -84,6 +86,7 @@ export function AnnouncementCard() {
   const [subtitle, setSubtitle] = useState("");
   const [colour, setColour] = useState<AnnouncementColour>("gold");
   const [style, setStyle] = useState<AnnouncementStyle>("title");
+  const [size, setSize] = useState<AnnouncementSize>("small");
   const [sound, setSound] = useState(true);
   const [moneyAmount, setMoneyAmount] = useState("1000");
   const [busyAction, setBusyAction] = useState<string | null>(null);
@@ -93,6 +96,7 @@ export function AnnouncementCard() {
   const cleanTitle = cleanAnnouncementText(title);
   const cleanSubtitle = cleanAnnouncementText(subtitle);
   const selectedColour = COLOURS.find((c) => c.value === colour) ?? COLOURS[0];
+  const formattedPreview = formatAnnouncementText({ title, subtitle, colour, style, size, sound });
   const onlinePlayerNames = useMemo(
     () =>
       safeOnlinePlayerNames(
@@ -116,7 +120,7 @@ export function AnnouncementCard() {
   if (!isAdminRole(user?.role)) return null;
 
   async function runCommands(commands: string[]): Promise<ConsoleEntry[]> {
-    if (!user) throw new Error("Pehle admin login karo.");
+    if (!user) throw new Error("Please sign in as an admin first.");
     const entries: ConsoleEntry[] = [];
     // Await every relay command before queueing the next one. This
     // guarantees event order and prevents same-timestamp rows from
@@ -125,7 +129,7 @@ export function AnnouncementCard() {
       const entry = await sendConsoleCommand(user, command);
       entries.push(entry);
       if (entry.status !== "done") {
-        throw new Error(entry.output || "Command complete nahi hua.");
+        throw new Error(entry.output || "The command did not complete.");
       }
     }
     return entries;
@@ -142,14 +146,14 @@ export function AnnouncementCard() {
       const entries = await runCommands(commands);
       showToast(
         demoMode
-          ? "Demo mode — action simulate ho gaya, live server par nahi gaya."
+          ? "Demo mode — this action was simulated and was not sent to the live server."
           : successMessage,
         demoMode ? "warn" : "success",
       );
       return entries;
     } catch (error) {
       showToast(
-        error instanceof Error ? error.message : "Action bhejne mein masla ho gaya.",
+        error instanceof Error ? error.message : "Something went wrong while sending the action.",
         "warn",
       );
       return null;
@@ -161,13 +165,13 @@ export function AnnouncementCard() {
   async function sendAnnouncement(e: React.FormEvent) {
     e.preventDefault();
     if (!cleanTitle) {
-      showToast("Pehle announcement ka title likho.", "warn");
+      showToast("Enter an announcement title first.", "warn");
       return;
     }
     const entries = await runAction(
       "announcement",
-      buildAnnouncementCommands({ title, subtitle, colour, style, sound }),
-      "Announcement bhej diya — sab online players ki screen par show ho gaya hoga.",
+      buildAnnouncementCommands({ title, subtitle, colour, style, size, sound }),
+      "Announcement sent to all online players.",
     );
     if (entries) setLastSent(new Date().toLocaleTimeString());
   }
@@ -175,19 +179,18 @@ export function AnnouncementCard() {
   async function giveAllMoney() {
     const amount = Number(moneyAmount);
     if (!Number.isInteger(amount) || amount < 1 || amount > 1_000_000) {
-      showToast("Amount 1 se 1,000,000 ke darmiyan poora number rakho.", "warn");
+      showToast("Enter a whole-number amount between 1 and 1,000,000.", "warn");
       return;
     }
     if (onlinePlayerNames.length === 0) {
-      showToast("Abhi koi player online nahi hai — paisa kisko dun?", "warn");
+      showToast("No players are online right now.", "warn");
       return;
     }
 
     const commands = [
       ...buildGiveAllMoneyCommands(onlinePlayerNames, amount),
       ...buildAnnouncementCommands({
-        title: `SAB KO $${amount.toLocaleString("en-US")} MILA!`,
-        subtitle: "Admin Abuse — online players ko paisa mil gaya",
+        title: `Everyone received $${amount.toLocaleString("en-US")}`,
         colour: "gold",
         style: "title",
         sound,
@@ -196,7 +199,7 @@ export function AnnouncementCard() {
     const entries = await runAction(
       "money",
       commands,
-      `${onlinePlayerNames.length} online player(s) ko $${amount.toLocaleString("en-US")} bhej diya.`,
+      `Sent $${amount.toLocaleString("en-US")} to ${onlinePlayerNames.length} online player(s).`,
     );
     if (entries) {
       const failedMoney = entries
@@ -204,7 +207,7 @@ export function AnnouncementCard() {
         .filter((entry) => /error|not found|invalid|unknown/i.test(entry.output));
       if (failedMoney.length > 0) {
         showToast(
-          `${failedMoney.length} player(s) ko paisa nahi mila — Console Recent Commands mein output check karo.`,
+          `${failedMoney.length} player(s) may not have received the money. Check Console → Recent Commands.`,
           "warn",
         );
       }
@@ -223,48 +226,69 @@ export function AnnouncementCard() {
         }),
         ...buildFireworksCommands(),
       ],
-      "Fireworks show lobby spawn ke upar chala diya.",
+      "Fireworks launched above the Lobby spawn.",
     );
   }
 
   async function setWeather(action: WeatherAction) {
     const labels: Record<WeatherAction, string> = {
-      day: "Survival mein Day kar diya.",
-      night: "Survival mein Night kar diya.",
-      rain: "Survival mein Rain shuru kar diya.",
-      clear: "Survival weather Clear kar diya.",
+      day: "Survival set to Day.",
+      night: "Survival set to Night.",
+      rain: "Rain started in Survival.",
+      clear: "Survival weather cleared.",
     };
-    await runAction(`weather-${action}`, [buildWeatherCommand(action)], labels[action]);
+    await runAction(
+      `weather-${action}`,
+      [
+        buildWeatherCommand(action),
+        ...buildAnnouncementCommands({
+          title: `Survival: ${action === "clear" ? "Clear Weather" : action[0].toUpperCase() + action.slice(1)}`,
+          colour: "aqua",
+          style: "actionbar",
+          sound,
+        }),
+      ],
+      labels[action],
+    );
   }
 
   async function spawnBoss(action: BossAction) {
     const bossName =
+      action === "wither" ? "Wither" : action === "warden" ? "Warden" : "Iron Golem Army";
+    const bossAnnouncement =
       action === "wither"
-        ? "WITHER BOSS — $100,000 pool"
+        ? "Wither — $100k pool — /warp arena"
         : action === "warden"
-          ? "WARDEN BOSS — $75,000 pool"
-          : "IRON GOLEM ARMY — $10,000 per golem";
+          ? "Warden — $75k pool — /warp arena"
+          : "Golems — $10k each — /warp arena";
     await runAction(
       `boss-${action}`,
       [
         ...buildBossCommands(action),
         ...buildAnnouncementCommands({
-          title: "BOSS SPAWN HO GAYA!",
-          subtitle: `${bossName} — /warp arena, damage % par reward milega`,
+          title: bossAnnouncement,
           colour: "red",
           style: "title",
           sound,
         }),
       ],
-      `${bossName} Arena mein spawn kar diya — announcement bhi bhej diya.`,
+      `${bossName} spawned in the Arena and the announcement was sent.`,
     );
   }
 
   async function clearBosses() {
     await runAction(
       "boss-clear",
-      buildBossClearCommands(),
-      "Arena ke tagged boss clear kar diye — admin kill par reward nahi milta.",
+      [
+        ...buildBossClearCommands(),
+        ...buildAnnouncementCommands({
+          title: "Arena bosses cleared",
+          colour: "aqua",
+          style: "actionbar",
+          sound,
+        }),
+      ],
+      "Tagged Arena bosses cleared. Admin clears pay no reward.",
     );
   }
 
@@ -276,7 +300,7 @@ export function AnnouncementCard() {
             <Megaphone size={19} /> Admin Abuse — Announcement + Events
           </h2>
           <p className="muted small" style={{ margin: 0 }}>
-            Message sab ki screen par bhejo, paisa do, fireworks chalao, weather badlo ya Arena mein boss spawn karo.
+            Send a screen announcement, give money, launch fireworks, change the weather or spawn an Arena boss.
           </p>
         </div>
         <span className="badge badge-red">ADMIN ONLY</span>
@@ -286,33 +310,38 @@ export function AnnouncementCard() {
         <div className="announcement-grid">
           <div className="announcement-fields">
             <label className="announcement-label" htmlFor="announcement-title">
-              Title — bada text
+              Message title
             </label>
             <input
               id="announcement-title"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               placeholder="e.g. EVENT START!"
-              maxLength={80}
+              maxLength={48}
               disabled={busy}
               autoComplete="off"
             />
 
             <label className="announcement-label" htmlFor="announcement-subtitle">
-              Subtitle — chhota text (optional)
+              Subtitle (optional)
             </label>
             <input
               id="announcement-subtitle"
               value={subtitle}
               onChange={(e) => setSubtitle(e.target.value)}
-              placeholder="e.g. Sab players tayyar ho jao"
-              maxLength={120}
+              placeholder="e.g. Get ready, everyone"
+              maxLength={48}
               disabled={busy || style === "actionbar"}
               autoComplete="off"
             />
+            {style === "title" && size === "small" && (
+              <p className="muted small" style={{ margin: "5px 0 0" }}>
+                Small Title is the default: a short CHYRX header appears above your message in Minecraft’s smaller subtitle line, so it stays clear of the scoreboard.
+              </p>
+            )}
             {style === "actionbar" && (
               <p className="muted small" style={{ margin: "5px 0 0" }}>
-                Action Bar mein sirf ek line show hoti hai, subtitle nahi.
+                The Action Bar shows one short line only; the subtitle is not used.
               </p>
             )}
 
@@ -337,16 +366,27 @@ export function AnnouncementCard() {
               ))}
             </div>
 
-            <span className="announcement-label">Style</span>
-            <div className="announcement-options" role="group" aria-label="Announcement style">
+            <span className="announcement-label">Display mode</span>
+            <div className="announcement-options" role="group" aria-label="Announcement display mode">
               <button
                 type="button"
-                className={`announcement-choice${style === "title" ? " active" : ""}`}
-                onClick={() => setStyle("title")}
+                className={`announcement-choice${style === "title" && size === "small" ? " active" : ""}`}
+                onClick={() => { setStyle("title");
+                    setSize("small"); setSize("small"); }}
                 disabled={busy}
-                aria-pressed={style === "title"}
+                aria-pressed={style === "title" && size === "small"}
               >
-                Bada Title
+                Small Title (Default)
+              </button>
+              <button
+                type="button"
+                className={`announcement-choice${style === "title" && size === "large" ? " active" : ""}`}
+                onClick={() => { setStyle("title");
+                    setSize("small"); setSize("large"); }}
+                disabled={busy}
+                aria-pressed={style === "title" && size === "large"}
+              >
+                Large Title
               </button>
               <button
                 type="button"
@@ -364,12 +404,12 @@ export function AnnouncementCard() {
                   onChange={(e) => setSound(e.target.checked)}
                   disabled={busy}
                 />
-                <Volume2 size={15} /> Sound bajao
+                <Volume2 size={15} /> Play sound
               </label>
             </div>
 
             <div className="announcement-presets">
-              <span className="muted small">Quick:</span>
+              <span className="muted small">Quick presets:</span>
               {PRESETS.map((preset) => (
                 <button
                   key={preset.label}
@@ -381,6 +421,7 @@ export function AnnouncementCard() {
                     setSubtitle(preset.subtitle);
                     setColour(preset.colour);
                     setStyle("title");
+                    setSize("small");
                   }}
                 >
                   {preset.label}
@@ -390,19 +431,28 @@ export function AnnouncementCard() {
           </div>
 
           <div className="announcement-preview" aria-label="Announcement preview">
-            <span className="announcement-preview-label">Preview</span>
-            {style === "title" ? (
+            <span className="announcement-preview-label">Minecraft Preview · {style === "title" ? (size === "small" ? "Small Title" : "Large Title") : "Action Bar"}</span>
+            {style === "title" && size === "small" ? (
+              <>
+                <div className="announcement-preview-title" style={{ ...previewTitleStyle, fontSize: "clamp(20px, 2.6vw, 28px)" }}>
+                  {formattedPreview.header}
+                </div>
+                <div className="announcement-preview-subtitle" style={{ ...previewTitleStyle, fontSize: "clamp(15px, 2vw, 20px)" }}>
+                  {formattedPreview.message || "Your message will appear here"}
+                </div>
+              </>
+            ) : style === "title" ? (
               <>
                 <div className="announcement-preview-title" style={previewTitleStyle}>
-                  {cleanTitle || "CHYRX"}
+                  {formattedPreview.header || "CHYRX"}
                 </div>
                 <div className="announcement-preview-subtitle">
-                  {cleanSubtitle || "Announcement yahan show hoga"}
+                  {formattedPreview.message || "Your subtitle will appear here"}
                 </div>
               </>
             ) : (
               <div className="announcement-preview-actionbar" style={previewTitleStyle}>
-                {cleanTitle || "CHYRX"}
+                {formattedPreview.actionBar || "CHYRX"}
               </div>
             )}
           </div>
@@ -416,7 +466,7 @@ export function AnnouncementCard() {
             style={{ display: "inline-flex", alignItems: "center", gap: 7 }}
           >
             <Send size={15} />
-            {busyAction === "announcement" ? "Bhej raha hai…" : "Sab ki Screen Par Bhejo"}
+            {busyAction === "announcement" ? "Sending…" : "Broadcast Announcement"}
           </button>
           {lastSent && <span className="muted small">Last announcement: {lastSent}</span>}
         </div>
@@ -425,15 +475,15 @@ export function AnnouncementCard() {
       <div className="admin-abuse-divider" />
       <h3 style={{ margin: "0 0 4px" }}>Admin Abuse Events</h3>
       <p className="muted small" style={{ marginTop: 0 }}>
-        Abhi {onlinePlayerNames.length} player(s) online hain. Har button live server par action karega.
+        {onlinePlayerNames.length} player(s) are online. Every button performs a live server action.
       </p>
 
       <div className="admin-abuse-grid">
         <section className="admin-abuse-panel">
           <h4><Coins size={16} /> Give All Money</h4>
-          <p>Sab online players ko paisa milega, phir screen par announcement aayega.</p>
+          <p>Every online player receives the amount, followed by a short screen announcement.</p>
           <label className="announcement-label" htmlFor="admin-abuse-money">
-            Amount ($)
+            Amount per player ($)
           </label>
           <div className="admin-abuse-inline">
             <input
@@ -452,14 +502,14 @@ export function AnnouncementCard() {
               onClick={giveAllMoney}
               disabled={busy || onlinePlayerNames.length === 0}
             >
-              {busyAction === "money" ? "De raha hai…" : "Sab Ko Paisa Do"}
+              {busyAction === "money" ? "Sending…" : "Give Money to All"}
             </button>
           </div>
         </section>
 
         <section className="admin-abuse-panel">
           <h4><Sparkles size={16} /> Fireworks</h4>
-          <p>Lobby spawn ke upar 8 rang-birange fireworks ka show hoga.</p>
+          <p>Launches eight colourful fireworks above the Lobby spawn, with a short Action Bar announcement.</p>
           <button
             type="button"
             className="btn-primary"
@@ -468,13 +518,13 @@ export function AnnouncementCard() {
             style={{ display: "inline-flex", alignItems: "center", gap: 7 }}
           >
             <Sparkles size={15} />
-            {busyAction === "fireworks" ? "Show chal raha hai…" : "Fireworks Show Chalao"}
+            {busyAction === "fireworks" ? "Launching…" : "Launch Fireworks"}
           </button>
         </section>
 
         <section className="admin-abuse-panel">
           <h4><CloudRain size={16} /> Weather — Survival</h4>
-          <p>Sirf survival world ka time/weather badlega. Lobby aur Arena waisay hi rahenge.</p>
+          <p>Only the Survival world’s time and weather will change. The Lobby and Arena are unaffected. A short Action Bar announcement will be sent.</p>
           <div className="announcement-options">
             <button type="button" onClick={() => setWeather("day")} disabled={busy}>
               <Sun size={15} /> Day
@@ -494,8 +544,8 @@ export function AnnouncementCard() {
         <section className="admin-abuse-panel">
           <h4><Swords size={16} /> Boss Spawn — Arena</h4>
           <p>
-            Boss sealed Arena mein spawn hoga, Lobby safe rahegi. Reward akhri shot par nahi —
-            har player ko uske damage % ke hisaab se milega. Wither Arena ke kuch blocks tod sakta hai.
+            Bosses spawn in the sealed Arena; the Lobby stays safe. Rewards are based on damage
+            percentage, not the final hit. The Wither may break some Arena blocks.
           </p>
           <div className="announcement-options">
             <button
@@ -504,7 +554,7 @@ export function AnnouncementCard() {
               onClick={() => spawnBoss("wither")}
               disabled={busy}
             >
-              {busyAction === "boss-wither" ? "Spawn ho raha hai…" : "Wither Boss ($100k)"}
+              {busyAction === "boss-wither" ? "Spawning…" : "Wither Boss ($100k)"}
             </button>
             <button
               type="button"
@@ -512,7 +562,7 @@ export function AnnouncementCard() {
               onClick={() => spawnBoss("warden")}
               disabled={busy}
             >
-              {busyAction === "boss-warden" ? "Spawn ho raha hai…" : "Warden Boss ($75k)"}
+              {busyAction === "boss-warden" ? "Spawning…" : "Warden Boss ($75k)"}
             </button>
             <button
               type="button"
@@ -520,7 +570,7 @@ export function AnnouncementCard() {
               onClick={() => spawnBoss("golems")}
               disabled={busy}
             >
-              {busyAction === "boss-golems" ? "Spawn ho rahe hain…" : "Iron Golem Army (5 × $10k)"}
+              {busyAction === "boss-golems" ? "Spawning…" : "Iron Golem Army (5 × $10k)"}
             </button>
             <button
               type="button"
@@ -529,7 +579,7 @@ export function AnnouncementCard() {
               disabled={busy}
               style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
             >
-              <Trash2 size={14} /> Boss Clear
+              <Trash2 size={14} /> {busyAction === "boss-clear" ? "Clearing…" : "Boss Clear"}
             </button>
           </div>
         </section>

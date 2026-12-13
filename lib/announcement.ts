@@ -13,12 +13,17 @@ export type AnnouncementColour =
   | "rainbow";
 
 export type AnnouncementStyle = "title" | "actionbar";
+export type AnnouncementSize = "small" | "large";
 
 export interface AnnouncementOptions {
   title: string;
   subtitle?: string;
   colour: AnnouncementColour;
   style: AnnouncementStyle;
+  /** Title size. Small is the default: Minecraft cannot scale title
+   * text server-side, so the main message moves to the smaller
+   * subtitle line under a short CHYRX header. */
+  size?: AnnouncementSize;
   sound: boolean;
 }
 
@@ -40,6 +45,56 @@ export function cleanAnnouncementText(value: string): string {
     .replace(/[§\u0000-\u001f\u007f]/g, " ")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+export const ANNOUNCEMENT_LIMITS = {
+  /** Large Minecraft titles overflow quickly, especially beside the scoreboard. */
+  largeTitle: 14,
+  /** Small-mode message and large-mode subtitle share Minecraft's subtitle line. */
+  subtitle: 38,
+  actionBar: 34,
+} as const;
+
+/** Keep one screen line inside the safe width; preview uses this exact helper. */
+export function fitAnnouncementLine(value: string, maxLength: number): string {
+  const clean = cleanAnnouncementText(value);
+  if (clean.length <= maxLength) return clean;
+  const cut = clean.slice(0, Math.max(1, maxLength - 1));
+  const lastSpace = cut.lastIndexOf(" ");
+  const fitted = (lastSpace >= Math.floor(maxLength * 0.55) ? cut.slice(0, lastSpace) : cut).trim();
+  return `${fitted}…`;
+}
+
+export interface AnnouncementPreviewText {
+  header: string;
+  message: string;
+  actionBar: string;
+}
+
+/** Exact text Minecraft will receive, shared by the builder and site preview. */
+export function formatAnnouncementText(options: AnnouncementOptions): AnnouncementPreviewText {
+  const title = cleanAnnouncementText(options.title);
+  const subtitle = cleanAnnouncementText(options.subtitle ?? "");
+  if (options.style === "actionbar") {
+    return {
+      header: "",
+      message: "",
+      actionBar: fitAnnouncementLine(title, ANNOUNCEMENT_LIMITS.actionBar),
+    };
+  }
+  if ((options.size ?? "small") === "small") {
+    const message = subtitle ? `${title} — ${subtitle}` : title;
+    return {
+      header: "CHYRX",
+      message: fitAnnouncementLine(message, ANNOUNCEMENT_LIMITS.subtitle),
+      actionBar: "",
+    };
+  }
+  return {
+    header: fitAnnouncementLine(title, ANNOUNCEMENT_LIMITS.largeTitle),
+    message: fitAnnouncementLine(subtitle, ANNOUNCEMENT_LIMITS.subtitle),
+    actionBar: "",
+  };
 }
 
 function textComponent(text: string, colour: AnnouncementColour, bold = true) {
@@ -74,22 +129,35 @@ function textComponent(text: string, colour: AnnouncementColour, bold = true) {
  */
 export function buildAnnouncementCommands(options: AnnouncementOptions): string[] {
   const title = cleanAnnouncementText(options.title);
-  const subtitle = cleanAnnouncementText(options.subtitle ?? "");
   if (!title) return [];
 
+  const formatted = formatAnnouncementText(options);
   const commands: string[] = [];
 
   if (options.style === "title") {
     commands.push("title @a times 10 100 20");
-    commands.push(
-      `title @a subtitle ${JSON.stringify({ text: subtitle, color: "yellow" })}`,
-    );
-    commands.push(
-      `title @a title ${JSON.stringify(textComponent(title, options.colour))}`,
-    );
+    if ((options.size ?? "small") === "small") {
+      // Rocky reported large announcements being cut off and overlapping
+      // the scoreboard. Vanilla title text cannot be scaled by the
+      // server, so the default uses a short CHYRX header and puts the
+      // fitted message on Minecraft's smaller subtitle line.
+      commands.push(
+        `title @a subtitle ${JSON.stringify(textComponent(formatted.message, options.colour))}`,
+      );
+      commands.push(
+        `title @a title ${JSON.stringify(textComponent(formatted.header, options.colour))}`,
+      );
+    } else {
+      commands.push(
+        `title @a subtitle ${JSON.stringify({ text: formatted.message, color: "yellow" })}`,
+      );
+      commands.push(
+        `title @a title ${JSON.stringify(textComponent(formatted.header, options.colour))}`,
+      );
+    }
   } else {
     commands.push(
-      `title @a actionbar ${JSON.stringify(textComponent(title, options.colour))}`,
+      `title @a actionbar ${JSON.stringify(textComponent(formatted.actionBar, options.colour))}`,
     );
   }
 
