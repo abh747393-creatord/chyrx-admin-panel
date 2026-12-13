@@ -14,7 +14,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { RefreshCw } from "lucide-react";
+import { Backpack, Coins, Heart, PackageOpen, RefreshCw, ShieldCheck, Sparkles, UserRound } from "lucide-react";
 import { ConfirmModal, PageHead, PlayerAvatar, RankBadge, RequireAuth, OnlineDot } from "@/components/ui";
 import { useAuth } from "@/lib/auth";
 import { useData } from "@/lib/store";
@@ -133,6 +133,7 @@ export default function PlayerDetailPage() {
   const [giveMessage, setGiveMessage] = useState("");
   const [refreshing, setRefreshing] = useState(false);
   const [refreshedAt, setRefreshedAt] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<"overview" | "inventory" | "ender" | "admin">("overview");
 
   interface PendingConfirm {
     title: string;
@@ -217,17 +218,12 @@ export default function PlayerDetailPage() {
   return (
     <RequireAuth adminOnly>
       <PageHead
-        title={player.name}
-        sub={
-          <span style={{ display: "inline-flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-            <RankBadge group={player.group} /> <OnlineDot online={player.online} />
-            <span className="muted small"><code>{player.uuid}</code></span>
-          </span>
-        }
+        title="Player Detail"
+        sub="Live profile, inventory and protected admin actions."
         actions={
           <>
-            <button className="btn-primary" onClick={onRefresh} disabled={refreshing || loading}>
-              <RefreshCw size={15} style={{ verticalAlign: "-2px", marginRight: 6 }} />
+            <button className="btn-primary" onClick={onRefresh} disabled={refreshing || loading} style={{ display: "inline-flex", alignItems: "center", gap: 7 }}>
+              <RefreshCw size={15} />
               {refreshing ? "Refreshing…" : "Refresh"}
             </button>
             {refreshedAt ? <span className="muted small">Updated {refreshedAt}</span> : null}
@@ -235,17 +231,41 @@ export default function PlayerDetailPage() {
         }
       />
 
-      <div style={{ display: "flex", alignItems: "center", gap: 14, marginBottom: 20 }}>
-        <PlayerAvatar uuid={player.uuid} name={player.name} size={56} />
-        <div>
-          <div style={{ fontSize: 20, fontWeight: 800 }}>{player.name}</div>
-          <div className="muted small">
-            {player.rank} ({player.group}) · {formatBalance(player.balance)} · {player.kills} kills / {player.deaths} deaths
+      <section className="card profile-hero">
+        <PlayerAvatar uuid={player.uuid} name={player.name} size={76} />
+        <div style={{ flex: 1, minWidth: 220 }}>
+          <div className="eyebrow">Minecraft Player</div>
+          <h2 style={{ fontSize: 30, margin: "2px 0 6px" }}>{player.name}</h2>
+          <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+            <RankBadge group={player.group} />
+            <OnlineDot online={player.online} />
+            {player.op && <span className="badge badge-cyan">OP</span>}
+            {player.banned && <span className="badge badge-red">BANNED</span>}
+            {player.muted && <span className="badge badge-violet">MUTED</span>}
           </div>
+          <div className="small muted" style={{ marginTop: 8 }}><code>{player.uuid}</code></div>
         </div>
+        <div style={{ textAlign: "right" }}>
+          <div className="small muted">Current balance</div>
+          <div style={{ fontSize: 28, fontWeight: 850 }}>{formatBalance(player.balance)}</div>
+          <div className="small muted">{player.kills} kills / {player.deaths} deaths · {player.playtimeFormatted}</div>
+        </div>
+      </section>
+
+      <div className="tabs" role="tablist" aria-label="Player detail sections">
+        {([
+          ["overview", "Overview", <UserRound key="overview" size={16} />],
+          ["inventory", "Inventory", <Backpack key="inventory" size={16} />],
+          ["ender", "Ender Chest", <PackageOpen key="ender" size={16} />],
+          ["admin", "Admin Actions", <ShieldCheck key="admin" size={16} />],
+        ] as const).map(([tab, label, icon]) => (
+          <button key={tab} type="button" role="tab" aria-selected={activeTab === tab} className={activeTab === tab ? "active" : ""} onClick={() => setActiveTab(tab)}>
+            {icon} {label}
+          </button>
+        ))}
       </div>
 
-      <div className="grid grid-2">
+      {activeTab === "overview" && (
         <div className="card">
           <h2>Overview</h2>
           <dl className="kv">
@@ -282,9 +302,14 @@ export default function PlayerDetailPage() {
             </dd>
           </dl>
         </div>
+      )}
 
+      {activeTab === "inventory" && (
         <div className="card">
-          <h2>Inventory</h2>
+          <div className="card-head">
+            <div><h2>Inventory</h2><p className="muted small" style={{ margin: 0 }}>Armor and all 36 main slots. Hover or focus an item for its full name, count and enchantments.</p></div>
+            <span className="badge">{player.inventory.length} filled main slots</span>
+          </div>
           <InventoryGrid title="Armor" items={player.armor} slots={4} />
           <InventoryGrid
             title="Inventory (36 slots)"
@@ -328,13 +353,22 @@ export default function PlayerDetailPage() {
               </span>
             </div>
           )}
+        </div>
+      )}
+
+      {activeTab === "ender" && (
+        <div className="card">
+          <div className="card-head">
+            <div><h2>Ender Chest</h2><p className="muted small" style={{ margin: 0 }}>All 27 synced slots. Vanilla /clear cannot remove Ender Chest items, so no unsafe remove button is shown.</p></div>
+            <span className="badge">{player.enderChest.length} filled slots</span>
+          </div>
           <InventoryGrid title="Ender Chest (27 slots)" items={player.enderChest} slots={27} />
         </div>
-      </div>
+      )}
 
-      {isAdmin && (
+      {activeTab === "admin" && isAdmin && (
         <div className="card">
-          <h2>Admin Controls</h2>
+          <h2>Admin Actions</h2>
           <p className="small muted">
             Every action is written to Supabase (<code>admin_actions</code>, status <code>queued</code>) for the VPS
             relay to apply. In demo mode it is applied to the local demo state and labelled{" "}
@@ -342,9 +376,9 @@ export default function PlayerDetailPage() {
             be live.
           </p>
 
-          <div className="grid grid-2">
-            <div>
-              <h3>Balance</h3>
+          <div className="action-groups">
+            <div className="action-group">
+              <h3><Coins size={17} /> Economy</h3>
               <div className="field">
                 <label>Mode</label>
                 <select value={balanceMode} onChange={(e) => setBalanceMode(e.target.value as "set" | "give" | "take")}>
@@ -362,7 +396,7 @@ export default function PlayerDetailPage() {
                 disabled={busy}
                 onClick={() => {
                   const v = Number(balanceInput);
-                  if (Number.isNaN(v)) return showToast("Enter a valid amount.", "warn");
+                  if (!Number.isFinite(v) || v < 0) return showToast("Enter a valid non-negative amount.", "warn");
                   // Round to cents — the relay gets a clean 2-decimal
                   // amount, and the confirm text never shows a raw float.
                   const rounded = Math.round(v * 100) / 100;
@@ -388,8 +422,8 @@ export default function PlayerDetailPage() {
               </button>
             </div>
 
-            <div>
-              <h3>Rank</h3>
+            <div className="action-group">
+              <h3><ShieldCheck size={17} /> Permissions</h3><p className="small muted">Change the LuckPerms rank group. OP enable/disable is in Moderation below with its confirmation.</p>
               <div className="field">
                 <label>Group</label>
                 <select value={rankInput} onChange={(e) => setRankInput(e.target.value)}>
@@ -423,8 +457,8 @@ export default function PlayerDetailPage() {
               </p>
             </div>
 
-            <div>
-              <h3>Stats</h3>
+            <div className="action-group">
+              <h3><Sparkles size={17} /> Player Utilities</h3>
               <div className="field">
                 <label>Playtime (ticks, 20 ticks = 1s)</label>
                 <input type="number" value={playtimeInput} disabled readOnly />
@@ -445,7 +479,7 @@ export default function PlayerDetailPage() {
                 disabled={busy}
                 onClick={() => {
                   const v = Number(questInput);
-                  if (Number.isNaN(v)) return showToast("Enter a valid number.", "warn");
+                  if (!Number.isInteger(v) || v < 0) return showToast("Quest points must be a whole number of 0 or more.", "warn");
                   askConfirm({
                     title: "Quest points",
                     message: `Set ${player.name}'s quest points to ${v}?`,
@@ -459,8 +493,8 @@ export default function PlayerDetailPage() {
               </button>
             </div>
 
-            <div>
-              <h3>Give Item</h3>
+            <div className="action-group">
+              <h3><Heart size={17} /> Utilities & Moderation</h3>
               <div className="field">
                 <label>Item ID</label>
                 <input value={itemId} onChange={(e) => setItemId(e.target.value)} placeholder="minecraft:diamond" />
@@ -482,7 +516,7 @@ export default function PlayerDetailPage() {
                 disabled={busy}
                 onClick={() => {
                   const c = Number(itemCount);
-                  if (!itemId.trim() || Number.isNaN(c) || c < 1) return showToast("Enter a valid item id and count.", "warn");
+                  if (!/^[a-z0-9_.-]+(?::[a-z0-9_./-]+)?$/i.test(itemId.trim()) || !Number.isInteger(c) || c < 1 || c > 64) return showToast("Enter a valid item id and a whole-number count from 1 to 64.", "warn");
                   const msg = giveMessage.trim();
                   askConfirm({
                     title: "Give item",
@@ -496,7 +530,7 @@ export default function PlayerDetailPage() {
                 Give item
               </button>
 
-              <h3 className="mt">Moderation</h3>
+              <h3 className="mt">Moderation</h3><p className="small muted">Heal and Feed are utilities; Kick, Ban/Unban, Mute/Unmute and OP changes require confirmation.</p>
               <div className="field">
                 <label>Kick reason (optional)</label>
                 <input

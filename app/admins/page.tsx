@@ -10,8 +10,8 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import { ShieldCheck } from "lucide-react";
-import { ConfirmModal, PageHead, RequireAuth } from "@/components/ui";
+import { Search, ShieldCheck, UserPlus } from "lucide-react";
+import { ConfirmModal, EmptyState, PageHead, PlayerAvatar, RequireAuth, Skeleton } from "@/components/ui";
 import { useAuth } from "@/lib/auth";
 import { useData } from "@/lib/store";
 import { shortUuid } from "@/lib/types";
@@ -25,9 +25,14 @@ export default function AdminsPage() {
   const [confirmPassword, setConfirmPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [query, setQuery] = useState("");
   const [pending, setPending] = useState<{ title: string; message: string; confirmLabel: string; danger?: boolean; run: () => void } | null>(null);
 
   const accounts = data?.panelAccounts ?? [];
+  const visibleAccounts = accounts.filter((account) => {
+    const q = query.trim().toLowerCase();
+    return !q || account.minecraftName.toLowerCase().includes(q) || account.role.includes(q);
+  });
 
   async function handleAddAdmin(e: React.FormEvent) {
     e.preventDefault();
@@ -62,12 +67,12 @@ export default function AdminsPage() {
   return (
     <RequireAuth ownerOnly>
       <PageHead
-        title="Admins"
+        title="Admin Management"
         sub="Only the Owner can manage admin access. There is no self-signup — you create each admin account here, and the new admin logs in with their Minecraft username and the password you set."
       />
 
       <div className="card">
-        <h2 style={{ marginTop: 0 }}>Add Admin</h2>
+        <div className="card-head"><div><div className="eyebrow">Owner only</div><h2 style={{ display: "flex", gap: 8, alignItems: "center" }}><UserPlus size={19} /> Add Admin</h2><p className="muted small" style={{ margin: 0 }}>Share passwords only through a secure channel; they are never shown in the panel.</p></div><span className="badge badge-red">SECURE</span></div>
         <form onSubmit={handleAddAdmin}>
           <div className="field">
             <label htmlFor="admin-username">Minecraft Username</label>
@@ -108,7 +113,7 @@ export default function AdminsPage() {
           </div>
           {error && <p className="error">{error}</p>}
           <button className="btn-primary" type="submit" disabled={busy}>
-            {busy ? "Creating admin…" : "Create Admin"}
+            {busy ? "Creating admin…" : "Create Admin Account"}
           </button>
         </form>
         <p className="small muted mt" style={{ marginBottom: 0 }}>
@@ -117,42 +122,46 @@ export default function AdminsPage() {
       </div>
 
       <div className="card mt">
-        <h2 style={{ marginTop: 0 }}>
-          {loading || !data ? "Admin accounts" : `Admin accounts (${accounts.length})`}
-        </h2>
+        <div className="card-head">
+          <div><h2 style={{ marginTop: 0 }}>{loading || !data ? "Admin accounts" : `Admin accounts (${accounts.length})`}</h2><p className="muted small" style={{ margin: 0 }}>The Owner account is protected; revoked admins cannot sign in.</p></div>
+          <div className="search-box" style={{ flex: "0 1 280px" }}><Search size={15} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search admins…" aria-label="Search admin accounts" /></div>
+        </div>
         {loading || !data ? (
-          <p className="muted">Loading…</p>
-        ) : accounts.length === 0 ? (
-          <p className="muted">No admin accounts yet.</p>
+          <><Skeleton height={22} /><div style={{ marginTop: 12 }}><Skeleton height={22} /></div></>
+        ) : visibleAccounts.length === 0 ? (
+          <EmptyState icon={<ShieldCheck size={30} />} title={accounts.length === 0 ? "No admin accounts yet" : "No admins match"} text={accounts.length === 0 ? "The Owner can create the first admin account here." : "Try a different search term."} />
         ) : (
           <div className="table-wrap">
             <table>
               <thead>
                 <tr>
-                  <th>Minecraft Username</th>
-                  <th>Panel Role</th>
+                  <th>Account</th>
+                  <th>Role</th>
+                  <th>Account Status</th>
                   <th>Linked Player</th>
                   <th>Actions</th>
                 </tr>
               </thead>
               <tbody>
-                {accounts.map((a) => {
+                {visibleAccounts.map((a) => {
                   const isSelf = user?.id === a.id;
                   return (
                     <tr key={a.id}>
                       <td>
-                        {a.minecraftUuid ? (
-                          <Link href={`/players/${a.minecraftUuid}`}>{a.minecraftName}</Link>
-                        ) : (
-                          <strong>{a.minecraftName}</strong>
-                        )}
-                        {isSelf && <span className="small muted"> (you)</span>}
+                        <span className="player-cell">
+                          <PlayerAvatar uuid={a.minecraftUuid ?? "00000000-0000-0000-0000-000000000000"} name={a.minecraftName} size={36} />
+                          <span>
+                            {a.minecraftUuid ? <Link href={`/players/${a.minecraftUuid}`} style={{ color: "var(--text)", fontWeight: 750 }}>{a.minecraftName}</Link> : <strong>{a.minecraftName}</strong>}
+                            {isSelf && <span className="small muted"> (you)</span>}
+                          </span>
+                        </span>
                       </td>
                       <td>
                         <span className={`badge ${a.role === "owner" ? "badge-red" : a.role === "admin" ? "badge-violet" : "badge-grey"}`}>
                           {a.role === "owner" ? "Owner" : a.role === "admin" ? "Admin" : "Revoked (no login)"}
                         </span>
                       </td>
+                      <td><span className={`dot ${a.role === "player" ? "dot-off" : "dot-on"}`} />{a.role === "player" ? "Login revoked" : "Login enabled"}</td>
                       <td className="small muted">
                         {a.minecraftUuid ? shortUuid(a.minecraftUuid) : "Not linked to a player yet"}
                       </td>

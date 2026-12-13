@@ -12,7 +12,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { ShieldCheck } from "lucide-react";
+import { ArrowLeft, LockKeyhole, ShieldCheck } from "lucide-react";
 import { useAuth } from "@/lib/auth";
 import { isSupabaseConfigured } from "@/lib/supabase";
 
@@ -28,7 +28,7 @@ export default function LoginPage() {
     if (!loading && user) router.replace("/dashboard");
   }, [user, loading, router]);
 
-  if (loading) return <p className="muted center mt">Loading…</p>;
+  if (loading) return <div className="login-shell"><div className="card center"><div className="skeleton" style={{ height: 28, width: "55%", margin: "0 auto" }}>&nbsp;</div><p className="muted" style={{ marginTop: 14 }}>Checking secure session…</p></div></div>;
   if (user) return null;
 
   async function handleSubmit(e: React.FormEvent) {
@@ -42,11 +42,11 @@ export default function LoginPage() {
   }
 
   return (
-    <div className="login-wrap">
+    <div className="login-shell"><div className="login-wrap">
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img src="/logo.jpg" alt="Chyrx logo" className="login-logo" />
       <div className="login-title">CHYRX<em>.</em></div>
-      <p className="login-sub">Admin Panel — Minecraft server management</p>
+      <p className="login-sub">Premium Minecraft Network Control Center</p>
 
       <div className="card">
         {demoMode ? (
@@ -67,7 +67,7 @@ export default function LoginPage() {
         ) : (
           <>
             <h2 style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <ShieldCheck size={19} style={{ color: "var(--violet-hover)" }} /> Sign in
+              <LockKeyhole size={19} style={{ color: "var(--violet-hover)" }} /> Secure Admin Sign In
             </h2>
             <form onSubmit={handleSubmit}>
               <div className="field">
@@ -97,7 +97,7 @@ export default function LoginPage() {
               </div>
               {error && <p className="error">{error}</p>}
               <button className="btn-primary" type="submit" disabled={busy} style={{ width: "100%" }}>
-                {busy ? "Signing in…" : "Sign in"}
+                {busy ? "Signing in securely…" : "Sign in"}
               </button>
             </form>
             <p className="small muted center mt">
@@ -108,11 +108,12 @@ export default function LoginPage() {
         )}
       </div>
       <p className="small muted center">
-        <Link href="/" style={{ color: "inherit" }}>← Back to home</Link>
+        <Link href="/" style={{ color: "inherit", display: "inline-flex", gap: 6, alignItems: "center" }}><ArrowLeft size={14} /> Back to home</Link>
       </p>
-      <p className="small muted center">
-        Live status: {isSupabaseConfigured ? "Supabase configured" : "Supabase NOT configured — demo mode"}
+      <p className="small muted center" style={{ display: "flex", gap: 6, justifyContent: "center", alignItems: "center" }}>
+        <ShieldCheck size={14} color={isSupabaseConfigured ? "var(--green)" : "var(--amber)"} />
+        {isSupabaseConfigured ? "Secure live authentication configured" : "Demo mode — live authentication not configured"}
       </p>
-    </div>
+    </div></div>
   );
 }

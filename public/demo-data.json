@@ -14,7 +14,6 @@
     "playersOnline": 0,
     "maxPlayers": 100,
     "uptime": "17m",
-    "seed": "1224275037559159782",
     "plugins": [
       {
         "name": "ajLeaderboards",

@@ -1,7 +1,7 @@
 // Console autocomplete engine (Minecraft-style tab-completion).
 // Pure functions — no React — so they can be unit-tested directly.
 // Blocked dangerous commands (DANGEROUS in lib/store.tsx: stop, restart,
-// reload, kill, op, deop, ban, pardon, whitelist, save-off, execute) are
+// reload, kill, op, deop, ban, pardon, whitelist, save-off, execute, seed) are
 // deliberately never suggested, so a suggestion can't bypass the block.
 import type { Player } from "./types";
 
@@ -10,7 +10,7 @@ export const RUNNABLE_COMMANDS = [
   "list", "tps", "plugins", "version", "help", "say", "kick", "gamemode",
   "give", "clear", "tp", "locate", "time", "weather", "difficulty",
   "save-all", "eco", "lp", "warp", "spawn", "rtp", "shop", "ah", "bounty",
-  "questmenu", "skin", "clan", "quests", "seed", "gc",
+  "questmenu", "skin", "clan", "quests", "gc",
 ];
 
 export const LOCATE_STRUCTURES = [

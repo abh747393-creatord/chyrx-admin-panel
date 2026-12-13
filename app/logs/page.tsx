@@ -1,60 +1,55 @@
-// Server Logs — ADMIN ONLY. Shows the last 300 lines of the Minecraft
-// server log (/opt/minecraft/logs/latest.log), pushed to Supabase
-// `server_logs` by the VPS sync every minute. Read-only: no commands,
-// no Stop/Restart here — this page is for watching the log, not
-// controlling the server. Real log lines only; until the sync writes
-// its first row the page shows an honest empty state, never fake lines.
+// Server Logs — ADMIN ONLY. Last 300 real lines from Supabase
+// server_logs, written by the 30-second VPS sync. Read-only.
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowDownToLine, RefreshCw, ScrollText, Search } from "lucide-react";
+import { ArrowDownToLine, Copy, Pause, Play, RefreshCw, ScrollText, Search } from "lucide-react";
 import { EmptyState, PageHead, RequireAuth, Skeleton } from "@/components/ui";
 import { useData } from "@/lib/store";
+import { showToast } from "@/lib/toast";
 
-type Level = "ERROR" | "WARN" | "INFO";
+type Level = "ERROR" | "WARN" | "INFO" | "SUCCESS";
 
-/** Severity of one log line, from the standard format
- * `[HH:MM:SS] [Thread/LEVEL]: message`. Falls back to a plain
- * ERROR/WARN substring match for non-standard lines. */
 function lineLevel(line: string): Level {
-  const m = line.match(/\[[^\]]+\]\s+\[[^\]]*?\/(ERROR|WARN|INFO|DEBUG|TRACE|FATAL)\]/);
-  if (m) {
-    const lvl = m[1];
-    if (lvl === "ERROR" || lvl === "FATAL") return "ERROR";
-    if (lvl === "WARN") return "WARN";
+  const match = line.match(/\[[^\]]+\]\s+\[[^\]]*?\/(ERROR|WARN|INFO|DEBUG|TRACE|FATAL)\]/);
+  if (match) {
+    if (match[1] === "ERROR" || match[1] === "FATAL") return "ERROR";
+    if (match[1] === "WARN") return "WARN";
     return "INFO";
   }
-  if (line.includes("ERROR")) return "ERROR";
+  if (line.includes("ERROR") || line.includes("FATAL")) return "ERROR";
   if (line.includes("WARN")) return "WARN";
+  if (/\b(done|success|enabled|started)\b/i.test(line)) return "SUCCESS";
   return "INFO";
 }
 
-const LEVEL_CLASS: Record<Level, string> = {
-  ERROR: "err",
-  WARN: "warn",
-  INFO: "out",
-};
+const LEVEL_CLASS: Record<Level, string> = { ERROR: "err", WARN: "warn", INFO: "out", SUCCESS: "out" };
+const LEVEL_COLOR: Record<Level, string> = { ERROR: "var(--red)", WARN: "var(--amber)", INFO: "var(--cyan)", SUCCESS: "var(--green)" };
 
 export default function LogsPage() {
   const { data, loading, refresh } = useData();
   const [query, setQuery] = useState("");
   const [level, setLevel] = useState<"ALL" | Level>("ALL");
   const [follow, setFollow] = useState(true);
+  const [paused, setPaused] = useState(false);
+  const [frozenLines, setFrozenLines] = useState<string[] | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const viewRef = useRef<HTMLDivElement>(null);
 
   const logs = data?.serverLogs ?? null;
-  const lines = logs?.lines ?? [];
+  const liveLines = logs?.lines ?? [];
+  const lines = paused && frozenLines ? frozenLines : liveLines;
 
   const counts = useMemo(() => {
-    let errors = 0;
-    let warns = 0;
+    const result = { errors: 0, warns: 0, infos: 0, successes: 0, total: lines.length };
     for (const line of lines) {
-      const lvl = lineLevel(line);
-      if (lvl === "ERROR") errors += 1;
-      else if (lvl === "WARN") warns += 1;
+      const current = lineLevel(line);
+      if (current === "ERROR") result.errors += 1;
+      else if (current === "WARN") result.warns += 1;
+      else if (current === "SUCCESS") result.successes += 1;
+      else result.infos += 1;
     }
-    return { errors, warns, total: lines.length };
+    return result;
   }, [lines]);
 
   const filtered = useMemo(() => {
@@ -66,21 +61,38 @@ export default function LogsPage() {
     });
   }, [lines, query, level]);
 
-  // Follow latest: when the sync writes new lines (and no filter is
-  // hiding them), scroll the view to the bottom — but only while the
-  // toggle is on, so reading older lines never gets yanked away.
   useEffect(() => {
-    if (follow && query.trim() === "" && level === "ALL") {
+    if (!paused && follow && query.trim() === "" && level === "ALL") {
       viewRef.current?.scrollTo({ top: viewRef.current.scrollHeight });
     }
-  }, [lines, follow, query, level]);
+  }, [liveLines, paused, follow, query, level]);
 
   async function onRefresh() {
     setRefreshing(true);
     try {
       await refresh();
+      if (paused) setFrozenLines(data?.serverLogs?.lines ?? []);
     } finally {
       setRefreshing(false);
+    }
+  }
+
+  function togglePause() {
+    if (paused) {
+      setPaused(false);
+      setFrozenLines(null);
+    } else {
+      setFrozenLines(liveLines);
+      setPaused(true);
+    }
+  }
+
+  async function copyLine(line: string) {
+    try {
+      await navigator.clipboard.writeText(line);
+      showToast("Log line copied.", "success");
+    } catch {
+      showToast("Clipboard unavailable in this browser.", "warn");
     }
   }
 
@@ -88,97 +100,79 @@ export default function LogsPage() {
     <RequireAuth adminOnly>
       <PageHead
         title="Server Logs"
-        sub="Last 300 lines of latest.log, refreshed by the VPS sync every minute. Read-only — errors and warnings are highlighted."
+        sub="Last 300 lines of latest.log from the 30-second VPS sync. Read-only, searchable and severity coloured."
         actions={<span className="badge badge-red">ADMIN ONLY</span>}
       />
 
       <div className="banner">
-        Logs come from the live server log via Supabase (<code>server_logs</code>) — the panel never reads the
-        log file directly. Nothing here is simulated: if the sync has not written yet, this page says so instead
-        of showing made-up lines.
+        Real log lines only from Supabase (<code>server_logs</code>). Pause freezes this view for reading; it does not pause the Minecraft server or VPS sync.
       </div>
 
       {loading || !data ? (
+        <div className="card"><Skeleton height={18} width="60%" /><div style={{ marginTop: 12 }}><Skeleton height={320} /></div></div>
+      ) : !logs || liveLines.length === 0 ? (
         <div className="card">
-          <Skeleton height={18} width="60%" />
-          <div style={{ marginTop: 12 }}>
-            <Skeleton height={300} />
-          </div>
-        </div>
-      ) : !logs || lines.length === 0 ? (
-        <div className="card">
-          <EmptyState
-            icon={<ScrollText size={28} />}
-            title="No log data yet"
-            text="The VPS sync writes the last 300 lines of latest.log every minute. If this stays empty, check that the server_logs table exists on Supabase (supabase/schema.sql) and that the sync log has no server_logs errors."
-          />
+          <EmptyState icon={<ScrollText size={28} />} title="No log data yet" text="The VPS sync writes the last 300 lines every 30 seconds. If this stays empty, check the server_logs table and sync log." />
         </div>
       ) : (
-        <div className="card">
-          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginBottom: 12 }}>
-            <div style={{ position: "relative", flex: "1 1 240px" }}>
-              <Search size={15} style={{ position: "absolute", left: 10, top: "50%", transform: "translateY(-50%)", color: "var(--muted)" }} />
-              <input
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder="Filter log lines…"
-                aria-label="Filter log lines"
-                autoComplete="off"
-                spellCheck={false}
-                style={{ width: "100%", paddingLeft: 32 }}
-              />
-            </div>
-            <select value={level} onChange={(e) => setLevel(e.target.value as "ALL" | Level)} aria-label="Severity filter">
-              <option value="ALL">All levels</option>
-              <option value="ERROR">Errors only</option>
-              <option value="WARN">Warnings only</option>
-              <option value="INFO">Info only</option>
-            </select>
-            <button className="btn-secondary" onClick={onRefresh} disabled={refreshing} style={{ display: "inline-flex", alignItems: "center", gap: 7 }}>
-              <RefreshCw size={14} /> {refreshing ? "Refreshing…" : "Refresh"}
-            </button>
-            <label className="small muted" style={{ display: "inline-flex", alignItems: "center", gap: 6, cursor: "pointer" }}>
-              <input type="checkbox" checked={follow} onChange={(e) => setFollow(e.target.checked)} />
-              Follow latest
-            </label>
+        <section className="card terminal-shell">
+          <div className="terminal-head">
+            <span className="window-dots" aria-hidden="true"><span /><span /><span /></span>
+            <strong style={{ display: "inline-flex", gap: 7, alignItems: "center" }}><ScrollText size={16} /> latest.log</strong>
+            <span className={`badge ${paused ? "badge-amber" : "badge-green"}`}>{paused ? "VIEW PAUSED" : "LIVE VIEW"}</span>
+            <span style={{ flex: 1 }} />
+            <span className="small muted">Updated {logs.updatedAt ? new Date(logs.updatedAt).toLocaleString() : "—"}</span>
           </div>
-
-          <div className="small muted" style={{ display: "flex", gap: 12, flexWrap: "wrap", marginBottom: 10 }}>
-            <span>
-              <strong style={{ color: "var(--text)" }}>{counts.total}</strong> lines
-            </span>
-            <span>
-              <strong style={{ color: "var(--red)" }}>{counts.errors}</strong> errors
-            </span>
-            <span>
-              <strong style={{ color: "var(--amber)" }}>{counts.warns}</strong> warnings
-            </span>
-            <span>
-              Showing <strong style={{ color: "var(--text)" }}>{filtered.length}</strong>
-              {query.trim() || level !== "ALL" ? " matching" : ""}
-            </span>
-            <span style={{ marginLeft: "auto" }}>
-              Last updated: {logs.updatedAt ? new Date(logs.updatedAt).toLocaleString() : "—"}
-            </span>
-          </div>
-
-          {filtered.length === 0 ? (
-            <p className="muted">No log lines match this filter.</p>
-          ) : (
-            <div className="terminal" ref={viewRef} style={{ maxHeight: "62vh", minHeight: 360 }}>
-              {filtered.map((line, i) => (
-                <div key={i} className={LEVEL_CLASS[lineLevel(line)]}>
-                  {line}
-                </div>
-              ))}
+          <div style={{ padding: 14 }}>
+            <div className="toolbar">
+              <div className="search-box">
+                <Search size={15} />
+                <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search log lines…" aria-label="Search log lines" autoComplete="off" spellCheck={false} />
+              </div>
+              <div className="segmented" role="group" aria-label="Severity filter">
+                {(["ALL", "ERROR", "WARN", "INFO", "SUCCESS"] as const).map((item) => (
+                  <button key={item} type="button" className={level === item ? "active" : ""} aria-pressed={level === item} onClick={() => setLevel(item)}>{item}</button>
+                ))}
+              </div>
+              <button type="button" onClick={togglePause}>{paused ? <Play size={15} /> : <Pause size={15} />} {paused ? "Resume view" : "Pause view"}</button>
+              <button type="button" className="btn-secondary" onClick={onRefresh} disabled={refreshing}><RefreshCw size={14} /> {refreshing ? "Refreshing…" : "Refresh"}</button>
+              <label className="small muted" style={{ display: "inline-flex", alignItems: "center", gap: 6, cursor: "pointer" }}>
+                <input type="checkbox" checked={follow} onChange={(event) => setFollow(event.target.checked)} style={{ width: "auto", minHeight: 0 }} />
+                Auto-scroll
+              </label>
             </div>
-          )}
 
-          <p className="small muted" style={{ margin: "10px 4px 0", display: "flex", gap: 7, alignItems: "center" }}>
-            <ArrowDownToLine size={14} />
-            Newest lines are at the bottom. The sync keeps the last 300 lines — older lines roll off as new ones arrive.
-          </p>
-        </div>
+            <div className="small muted" style={{ display: "flex", gap: 14, flexWrap: "wrap", margin: "13px 0 10px" }}>
+              <span><strong style={{ color: "var(--text)" }}>{counts.total}</strong> lines</span>
+              <span><strong style={{ color: "var(--red)" }}>{counts.errors}</strong> errors</span>
+              <span><strong style={{ color: "var(--amber)" }}>{counts.warns}</strong> warnings</span>
+              <span><strong style={{ color: "var(--cyan)" }}>{counts.infos}</strong> info</span>
+              <span><strong style={{ color: "var(--green)" }}>{counts.successes}</strong> success</span>
+              <span>Showing <strong style={{ color: "var(--text)" }}>{filtered.length}</strong>{query.trim() || level !== "ALL" ? " matching" : ""}</span>
+              {paused && <span style={{ color: "var(--amber)" }}>New sync lines are hidden until Resume.</span>}
+            </div>
+
+            {filtered.length === 0 ? (
+              <EmptyState icon={<Search size={26} />} title="No matching log lines" text="Try a different search or severity filter." />
+            ) : (
+              <div className="terminal" ref={viewRef} style={{ maxHeight: "64dvh", minHeight: 380, border: "1px solid var(--border)", borderRadius: 10 }}>
+                {filtered.map((line, index) => {
+                  const current = lineLevel(line);
+                  return (
+                    <div key={`${index}-${line.slice(0, 40)}`} className={`log-line ${LEVEL_CLASS[current]}`} style={current === "SUCCESS" ? { color: "var(--green)" } : undefined}>
+                      <span className="severity" style={{ color: LEVEL_COLOR[current] }}>{current}</span>
+                      <span style={{ minWidth: 0, overflowWrap: "anywhere" }}>{line}</span>
+                      <button type="button" className="btn-ghost copy-line" aria-label="Copy log line" onClick={() => void copyLine(line)}><Copy size={12} /> Copy</button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+            <p className="small muted" style={{ margin: "10px 4px 0", display: "flex", gap: 7, alignItems: "center" }}>
+              <ArrowDownToLine size={14} /> Newest lines are at the bottom. Older lines roll off after the latest 300.
+            </p>
+          </div>
+        </section>
       )}
     </RequireAuth>
   );

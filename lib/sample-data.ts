@@ -16,7 +16,6 @@ export const SAMPLE_DATA: PanelData = {
     playersOnline: 2,
     maxPlayers: 100,
     uptime: "2d 4h 18m",
-    seed: "-1234567890123456789",
     plugins: [
       { name: "LuckPerms", version: "5.5.5" },
       { name: "EssentialsX", version: "2.21.1" },

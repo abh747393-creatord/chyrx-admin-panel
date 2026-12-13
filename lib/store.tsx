@@ -144,13 +144,6 @@ function saveOverrides(o: Record<string, Partial<Player>>) {
   localStorage.setItem(OVERRIDES_KEY, JSON.stringify(o));
 }
 
-/** Verified world seed (level.dat WorldGenSettings.seed — server.properties
- * `level-seed` is empty, the seed lives in level.dat). Used as the
- * fallback until the VPS sync populates server_status.seed (see
- * supabase/schema.sql + vps/sync-to-supabase.py); the live DB value
- * always wins when present. */
-const WORLD_SEED = "1224275037559159782";
-
 /** Offline placeholder server row — shown in live mode when the
  * server_status row is missing, so demo values are never passed off as live. */
 const OFFLINE_SERVER: PanelData["server"] = {
@@ -164,7 +157,6 @@ const OFFLINE_SERVER: PanelData["server"] = {
   playersOnline: 0,
   maxPlayers: 100,
   uptime: "",
-  seed: "",
   plugins: [],
   lastSync: "",
 };
@@ -183,7 +175,6 @@ function mapServerRow(s: Record<string, unknown> | null, players: Player[]): Pan
     playersOnline: Number(s.players_online ?? players.filter((p) => p.online).length),
     maxPlayers: Number(s.max_players ?? 100),
     uptime: String(s.uptime ?? ""),
-    seed: String(s.seed || WORLD_SEED),
     plugins: (s.plugins as PanelData["server"]["plugins"] | null) ?? [],
     lastSync: String(s.updated_at ?? ""),
   };
@@ -361,7 +352,7 @@ async function pollAdminActionResult(
   showToast(`Still queued after 60s: ${action} on ${targetName} — check the VPS relay is running.`, "warn");
 }
 
-const DANGEROUS = ["stop", "restart", "reload", "kill", "op", "deop", "ban", "pardon", "whitelist", "save-off", "execute"];
+const DANGEROUS = ["stop", "restart", "reload", "kill", "op", "deop", "ban", "pardon", "whitelist", "save-off", "execute", "seed"];
 
 function simulateConsole(command: string, data: PanelData | null): string {
   const [head, ...rest] = command.trim().split(/\s+/);
@@ -552,7 +543,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
         if (sb) {
           const [playersRes, serverRes, profilesRes, logsRes] = await Promise.all([
             sb.from("players").select("*").order("name"),
-            sb.from("server_status").select("*").eq("id", 1).maybeSingle(),
+            sb.from("server_status").select("id, online, tps, players_online, max_players, uptime, version, motd, plugins, updated_at").eq("id", 1).maybeSingle(),
             // Panel roles (owner/admin/player) per Minecraft UUID + the
             // full accounts list for the Admins page. RLS lets the
             // owner/admin read all rows. A failure here must NOT break
@@ -643,7 +634,26 @@ export function DataProvider({ children }: { children: ReactNode }) {
           role: panelRoles[p.uuid],
         }))
         .sort((a, b) => a.minecraftName.localeCompare(b.minecraftName));
-      setData({ ...demo, players, panelRoles, panelAccounts, serverLogs: null });
+      // Demo-only freshness: sample timestamps would otherwise look
+      // like a broken live sync in local previews. The DEMO banner
+      // remains visible, so this is never presented as live data.
+      const demoNow = new Date();
+      const demoLogLines = [
+        `[${demoNow.toLocaleTimeString("en-GB")}] [Server thread/INFO]: [Chyrx] Demo log preview — live mode shows the real latest.log here.`,
+        `[${demoNow.toLocaleTimeString("en-GB")}] [Server thread/INFO]: Done (demo) — server status, TPS and players are sample data.`,
+        `[${demoNow.toLocaleTimeString("en-GB")}] [Server thread/WARN]: Demo warning line for severity colour preview.`,
+        `[${demoNow.toLocaleTimeString("en-GB")}] [Server thread/ERROR]: Demo error line for severity colour preview.`,
+        `[${demoNow.toLocaleTimeString("en-GB")}] [Server thread/INFO]: RockyXreal joined the game`,
+        `[${demoNow.toLocaleTimeString("en-GB")}] [Server thread/INFO]: ChyrX joined the game`,
+      ];
+      setData({
+        ...demo,
+        server: { ...demo.server, lastSync: demoNow.toISOString() },
+        players,
+        panelRoles,
+        panelAccounts,
+        serverLogs: { lines: demoLogLines, lineCount: demoLogLines.length, updatedAt: demoNow.toISOString() },
+      });
     } finally {
       // Silent (Realtime-triggered) refetches must never flash the page's
       // loading state — they only refresh data that is already on screen.
@@ -707,7 +717,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
   // no manual refresh. Tables must be in the `supabase_realtime`
   // publication (see supabase/schema.sql — run it on the live DB); until
   // then the channel simply receives no events and nothing breaks: the
-  // initial fetch, the 1-minute sync and the Refresh button still work,
+  // initial fetch, the 30-second sync, 15-second poll and Refresh button still work,
   // and a failed/disconnected channel only logs a warning.
   const realtimeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {

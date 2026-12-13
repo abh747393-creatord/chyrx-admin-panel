@@ -1,109 +1,83 @@
-// Social Media — Chyrx's public channels.
+// Social Media — configured public Chyrx channels. Dynamic follower
+// counts are not synced, so stale numbers are not presented as live.
 "use client";
 
-import { MessageCircle, Play, Camera, Video } from "lucide-react";
-import { PageHead, RequireAuth } from "@/components/ui";
+import { Camera, ExternalLink, MessageCircle, Play, Video } from "lucide-react";
+import { PageHead, RequireAuth, Skeleton } from "@/components/ui";
 import { useData } from "@/lib/store";
 
 export default function SocialPage() {
   const { data, loading } = useData();
+  const cards = data ? [
+    {
+      name: "Discord",
+      handle: data.social.discord.name,
+      detail: data.social.discord.members ? `${data.social.discord.members.toLocaleString()} configured members` : `Server ID ${data.social.discord.id}`,
+      url: data.social.discord.invite,
+      action: "Join Discord",
+      icon: <MessageCircle size={24} />,
+      background: "rgba(139,92,246,0.15)",
+      color: "#a78bfa",
+    },
+    {
+      name: "YouTube",
+      handle: data.social.youtube.handle,
+      detail: "Server videos, updates and community content",
+      url: data.social.youtube.url,
+      action: "Visit Channel",
+      icon: <Play size={24} />,
+      background: "rgba(239,68,68,0.15)",
+      color: "#f87171",
+    },
+    {
+      name: "Instagram",
+      handle: data.social.instagram.handle,
+      detail: "Photos, reels and Chyrx highlights",
+      url: data.social.instagram.url,
+      action: "Visit Profile",
+      icon: <Camera size={24} />,
+      background: "rgba(236,72,153,0.15)",
+      color: "#f472b6",
+    },
+    {
+      name: "Kick",
+      handle: data.social.kick.handle,
+      detail: "Live streams and events",
+      url: data.social.kick.url,
+      action: "Watch on Kick",
+      icon: <Video size={24} />,
+      background: "rgba(34,197,94,0.12)",
+      color: "#4ade80",
+    },
+  ] : [];
+
   return (
     <RequireAuth>
-      <PageHead title="Social Media" sub="Chyrx's public channels — Discord, YouTube, Instagram and Kick." />
+      <PageHead title="Social Media" sub="Chyrx’s configured public channels — Discord, YouTube, Instagram and Kick." />
       {loading || !data ? (
-        <div className="grid grid-2">
-          {[0, 1].map((i) => (
-            <div key={i} className="card"><div className="skeleton" style={{ height: 22 }}>&nbsp;</div><div className="skeleton mt" style={{ height: 22 }}>&nbsp;</div></div>
-          ))}
-        </div>
+        <div className="social-grid">{[0,1,2,3].map((i) => <div key={i} className="card"><Skeleton height={24} width="45%" /><div style={{ marginTop: 14 }}><Skeleton height={16} width="70%" /></div></div>)}</div>
       ) : (
-        <div className="grid grid-2">
-          <div className="card">
-            <div className="social-card">
-              <div className="social-icon" style={{ background: "rgba(139,92,246,0.15)", color: "#a78bfa" }}>
-                <MessageCircle size={22} />
-              </div>
-              <div>
-                <h2>Discord</h2>
-                <p>
-                  <strong>{data.social.discord.name}</strong>
-                </p>
-                <dl className="kv">
-                  <dt>Server ID</dt>
-                  <dd>
-                    <code className="small">{data.social.discord.id}</code>
-                  </dd>
-                  {data.social.discord.members ? (
-                    <>
-                      <dt>Members</dt>
-                      <dd>{data.social.discord.members}</dd>
-                    </>
-                  ) : null}
-                </dl>
-                <a href={data.social.discord.invite} target="_blank" rel="noreferrer">
-                  Join the Discord →
-                </a>
-              </div>
-            </div>
+        <>
+          <div className="social-grid">
+            {cards.map((card) => (
+              <article key={card.name} className="card" style={{ marginBottom: 0 }}>
+                <div className="social-card">
+                  <div className="social-icon" style={{ background: card.background, color: card.color }}>{card.icon}</div>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div className="eyebrow">{card.name}</div>
+                    <h2 style={{ margin: "3px 0 4px", overflowWrap: "anywhere" }}>{card.handle}</h2>
+                    <p className="muted small">{card.detail}</p>
+                    <div className="small muted" style={{ overflowWrap: "anywhere", marginBottom: 14 }}>{card.url}</div>
+                    <a href={card.url} target="_blank" rel="noreferrer" className="btn-secondary" style={{ display: "inline-flex", alignItems: "center", gap: 7 }}>
+                      {card.action} <ExternalLink size={14} />
+                    </a>
+                  </div>
+                </div>
+              </article>
+            ))}
           </div>
-
-          <div className="card">
-            <div className="social-card">
-              <div className="social-icon" style={{ background: "rgba(239,68,68,0.15)", color: "#f87171" }}>
-                <Play size={22} />
-              </div>
-              <div>
-                <h2>YouTube</h2>
-                <p>
-                  <strong>{data.social.youtube.handle}</strong>
-                </p>
-                <dl className="kv">
-                  <dt>Subscribers</dt>
-                  <dd>{data.social.youtube.subscribers.toLocaleString()}</dd>
-                  <dt>Videos</dt>
-                  <dd>{data.social.youtube.videos}</dd>
-                </dl>
-                <a href={data.social.youtube.url} target="_blank" rel="noreferrer">
-                  Visit channel →
-                </a>
-              </div>
-            </div>
-          </div>
-
-          <div className="card">
-            <div className="social-card">
-              <div className="social-icon" style={{ background: "rgba(236,72,153,0.15)", color: "#f472b6" }}>
-                <Camera size={22} />
-              </div>
-              <div>
-                <h2>Instagram</h2>
-                <p>
-                  <strong>{data.social.instagram.handle}</strong>
-                </p>
-                <a href={data.social.instagram.url} target="_blank" rel="noreferrer">
-                  Visit profile →
-                </a>
-              </div>
-            </div>
-          </div>
-
-          <div className="card">
-            <div className="social-card">
-              <div className="social-icon" style={{ background: "rgba(34,197,94,0.12)", color: "#4ade80" }}>
-                <Video size={22} />
-              </div>
-              <div>
-                <h2>Kick</h2>
-                <p>
-                  <strong>{data.social.kick.handle}</strong>
-                </p>
-                <a href={data.social.kick.url} target="_blank" rel="noreferrer">
-                  Visit channel →
-                </a>
-              </div>
-            </div>
-          </div>
-        </div>
+          <p className="small muted mt">Follower and subscriber counts are not live-synced, so outdated numbers are not presented as current.</p>
+        </>
       )}
     </RequireAuth>
   );

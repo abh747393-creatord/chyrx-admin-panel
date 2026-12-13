@@ -1,9 +1,8 @@
-// Server Rules — the 10 Chyrx rules, numbered. Visible to ALL signed-in
-// users. Same exact list as the public landing page and the in-game
-// /rules command (lib/rules.ts is the single source of truth — do not
-// invent different rules here).
+// Server Rules — exact 10 rules from lib/rules.ts, shared with the
+// public landing page and in-game /rules.
 "use client";
 
+import { BookOpenCheck, MessageCircle } from "lucide-react";
 import { PageHead, RequireAuth } from "@/components/ui";
 import { SERVER_RULES } from "@/lib/rules";
 
@@ -12,26 +11,27 @@ export default function RulesPage() {
     <RequireAuth>
       <PageHead
         title="Server Rules"
-        sub="Play fair, be kind, and keep Chyrx fun for everyone. You can also type /rules in-game to see these rules."
+        sub="Play fair, be kind, and keep Chyrx fun for everyone. You can also type /rules in game to see these rules."
+        actions={<span className="badge badge-violet">10 RULES</span>}
       />
-      <div className="card">
-        {SERVER_RULES.map((r, i) => (
-          <div key={r.title} className="rule-row">
-            <div className="rule-num">{i + 1}</div>
+      <div className="rules-grid">
+        {SERVER_RULES.map((rule, index) => (
+          <article key={rule.title} className="card rule-card" style={{ marginBottom: 0 }}>
+            <div className="rule-num">{index + 1}</div>
             <div>
-              <h3>{r.title}</h3>
-              <p>{r.text}</p>
+              <h2>{rule.title}</h2>
+              <p>{rule.text}</p>
             </div>
-          </div>
+          </article>
         ))}
       </div>
-      <p className="small muted mt">
-        Breaking the rules can lead to a mute, kick or ban. Staff decisions are final — appeal on{" "}
-        <a href="https://discord.gg/MjNAgXJQA" target="_blank" rel="noreferrer">
-          Discord
-        </a>
-        .
-      </p>
+      <div className="banner info mt" style={{ display: "flex", gap: 10, alignItems: "flex-start" }}>
+        <BookOpenCheck size={19} style={{ flexShrink: 0, marginTop: 2 }} />
+        <span>
+          Breaking the rules may result in a mute, kick or ban. Staff decisions are final — to appeal, contact us on{" "}
+          <a href="https://discord.gg/MjNAgXJQA" target="_blank" rel="noreferrer"><MessageCircle size={14} style={{ verticalAlign: "-2px" }} /> Discord</a> .
+        </span>
+      </div>
     </RequireAuth>
   );
 }

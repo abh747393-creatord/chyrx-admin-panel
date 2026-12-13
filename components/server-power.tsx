@@ -2,14 +2,15 @@
 // Uses its own admin_action types (server_start / server_restart /
 // server_stop) that only the relay handles via systemctl; the console's
 // `stop`/`restart` blocklist is never bypassed by a typed command.
-// Shows Start when the server is offline, Restart + Stop when online.
+// Shows Start, Restart and Stop with status-based disabled states.
 // Each action asks for confirmation in the styled ConfirmModal first.
-// After the action, the live status flips via the 1-min sync + Realtime
+// After the action, the live status flips via the 30-second sync, 15-second panel poll + Realtime
 // (Online → Offline after Stop, back to Online after Start/Restart once
 // the server is up).
 "use client";
 
 import { useState } from "react";
+import { Play, RotateCcw, Square } from "lucide-react";
 import { ConfirmModal } from "@/components/ui";
 import { useAuth } from "@/lib/auth";
 import { useData } from "@/lib/store";
@@ -57,7 +58,7 @@ export function ServerPowerControls({ compact = false }: { compact?: boolean }) 
   if (!isAdminRole(user?.role)) return null;
 
   const online = data?.server.online ?? false;
-  const actions: ServerActionType[] = online ? ["server_restart", "server_stop"] : ["server_start"];
+  const actions: ServerActionType[] = ["server_start", "server_restart", "server_stop"];
   const conf = pending ? CONFIRMS[pending] : null;
 
   async function confirm() {
@@ -76,16 +77,22 @@ export function ServerPowerControls({ compact = false }: { compact?: boolean }) 
 
   const buttons = (
     <>
-      {actions.map((a) => (
-        <button
-          key={a}
-          className={a === "server_start" ? "btn-primary" : "btn-danger"}
-          disabled={busy}
-          onClick={() => setPending(a)}
-        >
-          {LABELS[a]}
-        </button>
-      ))}
+      {actions.map((a) => {
+        const disabled = busy || (a === "server_start" ? online : !online);
+        const Icon = a === "server_start" ? Play : a === "server_restart" ? RotateCcw : Square;
+        return (
+          <button
+            key={a}
+            className={a === "server_start" ? "btn-primary" : a === "server_stop" ? "btn-danger" : "btn-secondary"}
+            disabled={disabled}
+            title={disabled && !busy ? (a === "server_start" ? "The server is already online" : "The server is offline") : undefined}
+            onClick={() => setPending(a)}
+            style={{ display: "inline-flex", alignItems: "center", gap: 7 }}
+          >
+            <Icon size={15} /> {busy && pending === a ? "Working…" : LABELS[a]}
+          </button>
+        );
+      })}
       <ConfirmModal
         open={pending !== null}
         title={conf?.title ?? ""}

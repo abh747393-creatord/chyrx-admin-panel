@@ -17,7 +17,6 @@ export interface ServerInfo {
   playersOnline: number;
   maxPlayers: number;
   uptime: string;
-  seed: string;
   plugins: PluginInfo[];
   lastSync: string;
 }
