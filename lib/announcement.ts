@@ -94,9 +94,10 @@ export function buildAnnouncementCommands(options: AnnouncementOptions): string[
   }
 
   if (options.sound) {
-    commands.push(
-      "playsound minecraft:entity.ender_dragon.growl master @a",
-    );
+    // ChyrxBoss plays the sound at each player's own position. The
+    // panel blocks raw `execute`, and a bare console playsound would
+    // sound at world origin, too far away to hear.
+    commands.push("chyrxboss sound");
   }
 
   return commands;
