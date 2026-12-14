@@ -406,6 +406,37 @@ def plugin_list():
 
 # ---------------------------------------------------------------- items
 
+def flatten_text_component(value):
+    """Minecraft text component -> plain text.
+
+    custom_name arrives as an NBT compound (nbtlib Compound/List/String),
+    a JSON string, or a plain string. Join every 'text' part in order
+    (including nested 'extra') so e.g. the Arena gear name reads
+    "CHYRX Arena Gear — Tier 1 Iron", never the raw Compound repr.
+    """
+    if value is None:
+        return ""
+    if isinstance(value, str):
+        # Do not strip: parts like "CHYRX " carry a meaningful trailing
+        # space. The caller strips the joined result.
+        if value.strip().startswith(("{", "[")):
+            try:
+                return flatten_text_component(json.loads(value))
+            except ValueError:
+                return ""
+        return value
+    if isinstance(value, (list, tuple)):
+        return "".join(flatten_text_component(part) for part in value)
+    # NBT compound / dict-like component.
+    try:
+        mapping = dict(value)
+    except (TypeError, ValueError):
+        return str(value)
+    own = mapping.get("text", "")
+    extra = mapping.get("extra", [])
+    return flatten_text_component(own) + flatten_text_component(extra)
+
+
 def parse_item(compound):
     """One NBT item compound -> snapshot dict."""
     item_id = str(compound.get("id", "minecraft:air"))
@@ -422,12 +453,11 @@ def parse_item(compound):
         if ench:
             for eid, lvl in dict(ench).items():
                 item["enchantments"].append(fmt_enchantment(eid, lvl))
-        cname = comps.get("minecraft:custom_name")
+        cname = comps.get("minecraft:custom_name") or comps.get("minecraft:item_name")
         if cname:
-            try:
-                item["name"] = json.loads(str(cname)).get("text", item["name"])
-            except (ValueError, TypeError):
-                item["name"] = str(cname)
+            parsed = flatten_text_component(cname).strip()
+            if parsed:
+                item["name"] = parsed
     return item
 
 
@@ -864,6 +894,92 @@ def push_to_supabase(snapshot):
             f"HTTP {exc.code} {body}")
     except Exception as exc:  # noqa: BLE001
         log(f"server_logs upsert failed (non-fatal): {exc}")
+
+    # staff logs: new ChyrxStaffLog lines -> audit_log (Staff Logs page).
+    push_staff_logs()
+
+
+STAFF_LOG_PATH = MC / "plugins" / "ChyrxStaffLog" / "staff-logs.jsonl"
+STAFF_LOG_STATE = ADMIN_DIR / "staff-log-state.json"
+
+
+def push_staff_logs():
+    """Ship new ChyrxStaffLog lines to Supabase audit_log.
+
+    The plugin appends one JSON object per staff action to
+    plugins/ChyrxStaffLog/staff-logs.jsonl. We track a byte offset in
+    admin-panel/staff-log-state.json and insert unseen lines as
+    audit_log rows (action='staff_log', details=the entry). The offset
+    only advances after a successful insert, so a failed run retries
+    the same lines next sync instead of losing them. Non-fatal: any
+    failure logs a warning and the rest of the sync carries on.
+    """
+    try:
+        if not STAFF_LOG_PATH.exists():
+            return
+        size = STAFF_LOG_PATH.stat().st_size
+        offset = 0
+        try:
+            offset = int(json.loads(STAFF_LOG_STATE.read_text()).get("offset", 0))
+        except Exception:  # noqa: BLE001 - missing/corrupt state = start over
+            offset = 0
+        if offset > size:  # log file rotated/truncated
+            offset = 0
+        if offset == size:
+            return
+        with open(STAFF_LOG_PATH, "rb") as fh:
+            fh.seek(offset)
+            chunk = fh.read()
+        # Only consume complete lines; a partial last line (plugin
+        # mid-write) is left for the next run.
+        last_nl = chunk.rfind(b"\n")
+        if last_nl < 0:
+            return
+        chunk = chunk[:last_nl + 1]
+        rows = []
+        for line in chunk.decode("utf-8", "replace").splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                entry = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(entry, dict) or not entry.get("action"):
+                continue
+            row = {"action": "staff_log", "details": entry}
+            ts = entry.get("ts")
+            if isinstance(ts, (int, float)) and ts > 0:
+                row["created_at"] = datetime.fromtimestamp(
+                    ts / 1000, tz=timezone.utc).isoformat()
+            rows.append(row)
+            if len(rows) >= 500:
+                break
+        if rows:
+            status, _ = sb_request("POST", "audit_log", rows)
+            log(f"Supabase staff_log insert: HTTP {status} ({len(rows)} rows)")
+        # Advance past exactly the bytes we consumed. When the 500-row
+        # cap cut the batch short, recompute consumed bytes from the
+        # lines we actually inserted.
+        if len(rows) >= 500:
+            consumed = 0
+            count = 0
+            for raw_line in chunk.splitlines(keepends=True):
+                consumed += len(raw_line)
+                try:
+                    parsed = json.loads(raw_line.decode("utf-8", "replace"))
+                    if isinstance(parsed, dict) and parsed.get("action"):
+                        count += 1
+                except ValueError:
+                    pass
+                if count >= 500:
+                    break
+            new_offset = offset + consumed
+        else:
+            new_offset = offset + len(chunk)
+        STAFF_LOG_STATE.write_text(json.dumps({"offset": new_offset}))
+    except Exception as exc:  # noqa: BLE001 - never break the sync
+        log(f"staff_log push failed (non-fatal): {exc}")
 
 
 def acquire_lock():

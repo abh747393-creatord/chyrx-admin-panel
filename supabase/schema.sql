@@ -124,6 +124,13 @@ create table if not exists public.admin_actions (
 create index if not exists admin_actions_target_idx on public.admin_actions (target_uuid, created_at);
 
 -- ----------------------------------------------------------------- audit_log
+-- Also carries Staff Logs: the ChyrxStaffLog plugin records in-game
+-- staff actions (creative takes, eco/pay/give, punishments, …) to a
+-- JSONL file on the VPS; the sync inserts them here with
+-- action='staff_log' and details={actor, rank, action, target,
+-- message, detail, world, x, y, z}. The /staff-logs page reads them
+-- (admin-only via the audit policies below) merged with admin_actions
+-- and console_commands. No extra table needed.
 create table if not exists public.audit_log (
   id uuid primary key default gen_random_uuid(),
   actor uuid references auth.users (id),

@@ -100,12 +100,12 @@ export default function LogsPage() {
     <RequireAuth adminOnly>
       <PageHead
         title="Server Logs"
-        sub="Last 300 lines of latest.log from the 30-second VPS sync. Read-only, searchable and severity coloured."
+        sub="The latest 300 server log lines, refreshed every 30 seconds. Search or filter by severity level."
         actions={<span className="badge badge-red">ADMIN ONLY</span>}
       />
 
       <div className="banner">
-        Real log lines only from Supabase (<code>server_logs</code>). Pause freezes this view for reading; it does not pause the Minecraft server or VPS sync.
+        Live server log output. Pausing freezes this view for reading — the server itself keeps running.
       </div>
 
       {loading || !data ? (

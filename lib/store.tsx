@@ -94,15 +94,79 @@ function formatEnchantment(raw: unknown): string {
   return String(raw ?? "");
 }
 
+/**
+ * Flatten a Minecraft text component to plain text. Handles the shapes
+ * that reach the panel:
+ *  - plain string ("Diamond Sword")
+ *  - JSON text component string ('{"text":"CHYRX ","extra":[{"text":"Arena Gear"}]}')
+ *  - raw NBT repr written by older VPS syncs, e.g.
+ *    "Compound({'extra':[Compound({'color':'#4FC3FF','text':'CHYRX '}),...]})"
+ *    — every 'text' part is joined in order so the real custom name
+ *    ("CHYRX Arena Gear — Tier 1 Iron") shows instead of raw NBT.
+ *  - already-parsed component objects/arrays.
+ * Returns "" when nothing readable is found.
+ */
+function flattenTextComponent(raw: unknown): string {
+  if (raw == null) return "";
+  if (typeof raw === "string") {
+    // Do not trim the value itself: parts like "CHYRX " carry a
+    // meaningful trailing space. Callers trim the joined result.
+    const text = raw.trim();
+    if (!text) return "";
+    if (text.startsWith("{") || text.startsWith("[")) {
+      try {
+        return flattenTextComponent(JSON.parse(text));
+      } catch {
+        // Not JSON — fall through to the NBT-repr handling below.
+      }
+    }
+    if (text.includes("Compound(") || text.includes("'text'") || text.includes('"text"')) {
+      const parts: string[] = [];
+      const pattern = /'text'\s*:\s*'((?:\\.|[^'\\])*)'|"text"\s*:\s*"((?:\\.|[^"\\])*)"/g;
+      let match: RegExpExecArray | null;
+      while ((match = pattern.exec(text)) !== null) {
+        const part = (match[1] ?? match[2] ?? "")
+          .replace(/\\'/g, "'")
+          .replace(/\\"/g, '"')
+          .replace(/\\\\/g, "\\");
+        parts.push(part);
+      }
+      if (parts.length) return parts.join("");
+      return "";
+    }
+    return raw;
+  }
+  if (Array.isArray(raw)) return raw.map(flattenTextComponent).join("");
+  if (typeof raw === "object") {
+    const o = raw as Record<string, unknown>;
+    const own = typeof o.text === "string" ? o.text : "";
+    const extra = Array.isArray(o.extra) ? o.extra.map(flattenTextComponent).join("") : "";
+    return own + extra;
+  }
+  return "";
+}
+
+/** Display name for an inventory item: parsed custom name, else the
+ * humanised item id — never raw NBT/JSON. */
+function itemDisplayName(rawName: unknown, id: string): string {
+  const parsed = flattenTextComponent(rawName).trim();
+  if (parsed) return parsed;
+  const base = id.replace(/^minecraft:/, "").replace(/_/g, " ").trim();
+  return base ? base.replace(/\b\w/g, (c) => c.toUpperCase()) : "Item";
+}
+
 function normalizeItems(items: unknown): Player["inventory"] {
   if (!Array.isArray(items)) return [];
-  return (items as Record<string, unknown>[]).map((i) => ({
-    slot: Number(i.slot ?? 0),
-    id: String(i.id ?? ""),
-    count: Number(i.count ?? 1),
-    name: String(i.name ?? i.id ?? ""),
-    enchantments: Array.isArray(i.enchantments) ? i.enchantments.map(formatEnchantment) : [],
-  }));
+  return (items as Record<string, unknown>[]).map((i) => {
+    const id = String(i.id ?? "");
+    return {
+      slot: Number(i.slot ?? 0),
+      id,
+      count: Number(i.count ?? 1),
+      name: itemDisplayName(i.name ?? i.id ?? "", id),
+      enchantments: Array.isArray(i.enchantments) ? i.enchantments.map(formatEnchantment) : [],
+    };
+  });
 }
 
 function mapPlayerRow(row: Record<string, unknown>): Player {

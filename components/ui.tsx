@@ -36,8 +36,18 @@ import { isAdminRole, rankLabel } from "@/lib/types";
 
 export function PlayerAvatar({ uuid, name, size = 40 }: { uuid: string; name: string; size?: number }) {
   const [failed, setFailed] = useState(false);
-  const initials = name.replace(/^\./, "").slice(0, 2).toUpperCase();
-  if (failed) {
+  // Reset the error state when this component is reused for another player.
+  useEffect(() => setFailed(false), [uuid]);
+  const initials = name.replace(/^\.+/, "").slice(0, 2).toUpperCase() || "?";
+  // Bedrock (Floodgate) players have dot-prefixed names and synthetic
+  // UUIDs that Crafatar cannot resolve — it answers with a blank image
+  // instead of an error, so onError never fires and a blank box shows.
+  // Use the initials fallback directly for them (and for the zero UUID).
+  const isBedrock =
+    name.startsWith(".") ||
+    uuid.startsWith("00000000-0000-0000-0009-") ||
+    uuid === "00000000-0000-0000-0000-000000000000";
+  if (failed || isBedrock) {
     return (
       <span className="avatar-fallback" style={{ width: size, height: size, fontSize: size * 0.4 }}>
         {initials}
@@ -270,6 +280,7 @@ const NAV_SECTIONS: { section: string; items: NavItem[] }[] = [
       { href: "/players", label: "Players", icon: <Users size={18} />, adminOnly: true },
       { href: "/console", label: "Console", icon: <Terminal size={18} />, adminOnly: true },
       { href: "/logs", label: "Server Logs", icon: <ScrollText size={18} />, adminOnly: true },
+      { href: "/staff-logs", label: "Staff Logs", icon: <ShieldCheck size={18} />, adminOnly: true },
       { href: "/map", label: "Live Map", icon: <MapIcon size={18} />, adminOnly: true },
     ],
   },
@@ -298,6 +309,7 @@ const PAGE_TITLES: Record<string, { title: string; crumb: string }> = {
   "/players": { title: "Players", crumb: "Server Management / Players" },
   "/console": { title: "Console", crumb: "Server Management / Console" },
   "/logs": { title: "Server Logs", crumb: "Server Management / Server Logs" },
+  "/staff-logs": { title: "Staff Logs", crumb: "Server Management / Staff Logs" },
   "/map": { title: "Live Map", crumb: "Server Management / Live Map" },
   "/economy": { title: "Economy", crumb: "Management / Economy" },
   "/leaderboards": { title: "Leaderboards", crumb: "Management / Leaderboards" },
@@ -327,6 +339,11 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const [commandQuery, setCommandQuery] = useState("");
   const [commandIndex, setCommandIndex] = useState(0);
   const [logoutOpen, setLogoutOpen] = useState(false);
+  // Optimistic nav highlight: set on click so the sidebar never lags
+  // behind showing the previous page while the route transition settles;
+  // cleared whenever the real pathname catches up / changes (incl. back).
+  const [pendingHref, setPendingHref] = useState<string | null>(null);
+  useEffect(() => setPendingHref(null), [pathname]);
   const [seenSignature, setSeenSignature] = useState("");
   const profileRef = useRef<HTMLDivElement>(null);
   const notificationsRef = useRef<HTMLDivElement>(null);
@@ -511,18 +528,25 @@ export function Shell({ children }: { children: React.ReactNode }) {
         {visibleSections.map((section) => (
           <div key={section.section}>
             <div className="nav-section">{section.section}</div>
-            {section.items.map((item) => (
-              <Link
-                key={item.href}
-                href={item.href}
-                data-tip={item.label}
-                aria-current={pathname === item.href || (item.href === "/players" && pathname?.startsWith("/players/")) ? "page" : undefined}
-                className={`nav-link ${pathname === item.href || (item.href === "/players" && pathname?.startsWith("/players/")) ? "active" : ""}`}
-              >
-                {item.icon}
-                <span>{item.label}</span>
-              </Link>
-            ))}
+            {section.items.map((item) => {
+              const currentPath = (pendingHref ?? pathname ?? "").replace(/\/+$/, "") || "/";
+              const isActive =
+                currentPath === item.href ||
+                (item.href === "/players" && currentPath.startsWith("/players/"));
+              return (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  data-tip={item.label}
+                  onClick={() => setPendingHref(item.href)}
+                  aria-current={isActive ? "page" : undefined}
+                  className={`nav-link ${isActive ? "active" : ""}`}
+                >
+                  {item.icon}
+                  <span>{item.label}</span>
+                </Link>
+              );
+            })}
           </div>
         ))}
       </nav>
