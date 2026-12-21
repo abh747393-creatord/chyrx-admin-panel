@@ -136,7 +136,7 @@ export default function MapPage() {
             )}
             <iframe
               key={frameKey}
-              title="Chyrx live world map (BlueMap)"
+              title="Nexora live world map (BlueMap)"
               src={mapUrl}
               className="map-frame"
               style={{ border: "none", display: "block", width: "100%" }}

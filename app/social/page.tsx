@@ -32,7 +32,7 @@ export default function SocialPage() {
     {
       name: "Instagram",
       handle: data.social.instagram.handle,
-      detail: "Photos, reels and Chyrx highlights",
+      detail: "Photos, reels and Nexora highlights",
       url: data.social.instagram.url,
       action: "Visit Profile",
       icon: <Camera size={24} />,
@@ -53,7 +53,7 @@ export default function SocialPage() {
 
   return (
     <RequireAuth>
-      <PageHead title="Social Media" sub="Chyrx’s configured public channels — Discord, YouTube, Instagram and Kick." />
+      <PageHead title="Social Media" sub="Nexora’s configured public channels — Discord, YouTube, Instagram and Kick." />
       {loading || !data ? (
         <div className="social-grid">{[0,1,2,3].map((i) => <div key={i} className="card"><Skeleton height={24} width="45%" /><div style={{ marginTop: 14 }}><Skeleton height={16} width="70%" /></div></div>)}</div>
       ) : (

@@ -323,7 +323,7 @@ const PAGE_TITLES: Record<string, { title: string; crumb: string }> = {
 
 function pageMeta(pathname: string): { title: string; crumb: string } {
   if (pathname.startsWith("/players/")) return { title: "Player Detail", crumb: "Server Management / Players / Detail" };
-  return PAGE_TITLES[pathname] ?? { title: "Chyrx Admin Panel", crumb: "Chyrx" };
+  return PAGE_TITLES[pathname] ?? { title: "Nexora Admin Panel", crumb: "Nexora" };
 }
 
 export function Shell({ children }: { children: React.ReactNode }) {
@@ -369,7 +369,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
       items.push({
         id: `offline-${data.server.lastSync}`,
         title: "Server offline",
-        text: "The latest VPS sync reports Chyrx offline. Open Dashboard to review server power.",
+        text: "The latest VPS sync reports Nexora offline. Open Dashboard to review server power.",
         tone: "var(--red)",
         href: "/dashboard",
       });
@@ -518,9 +518,9 @@ export function Shell({ children }: { children: React.ReactNode }) {
     <>
       <div className="brand">
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src="/logo.jpg" alt="Chyrx logo" />
+        <img src="/logo.svg" alt="Nexora logo" />
         <div className="brand-text">
-          <div className="brand-name">CHYRX<em>.</em></div>
+          <div className="brand-name">NEXORA<em>.</em></div>
           <div className="brand-sub">Minecraft Network</div>
         </div>
       </div>
@@ -687,7 +687,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
       <ConfirmModal
         open={logoutOpen}
         title="Log out?"
-        message="You will need to sign in again to manage the Chyrx server."
+        message="You will need to sign in again to manage the Nexora server."
         confirmLabel="Log out"
         onConfirm={() => { setLogoutOpen(false); logout(); router.push("/login"); }}
         onCancel={() => setLogoutOpen(false)}

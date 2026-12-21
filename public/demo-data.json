@@ -1,7 +1,7 @@
 {
   "server": {
-    "name": "Chyrx",
-    "motd": "CHYRX | Java + Bedrock Crossplay | discord.gg/MjNAgXJQA | YouTube: @Chyrx01",
+    "name": "Nexora",
+    "motd": "NEXORA | Java + Bedrock Crossplay | discord.gg/MjNAgXJQA | YouTube: @Chyrx01",
     "version": "Purpur 26.3",
     "java": "80.225.200.239:25565",
     "bedrock": "80.225.200.239:19132",
@@ -1108,7 +1108,7 @@
   ],
   "social": {
     "discord": {
-      "name": "CHYRX",
+      "name": "NEXORA",
       "id": "1580130903793991781",
       "invite": "https://discord.gg/MjNAgXJQA"
     },

@@ -6,8 +6,8 @@ import type { PanelData } from "./types";
 
 export const SAMPLE_DATA: PanelData = {
   server: {
-    name: "Chyrx",
-    motd: "Welcome to Chyrx — Java + Bedrock crossplay SMP",
+    name: "Nexora",
+    motd: "Welcome to Nexora — Java + Bedrock crossplay SMP",
     version: "Purpur 26.3",
     java: "80.225.200.239:25565",
     bedrock: "80.225.200.239:19132",
@@ -272,7 +272,7 @@ export const SAMPLE_DATA: PanelData = {
     },
   ],
   social: {
-    discord: { name: "CHYRX", id: "1580130903793991781", invite: "https://discord.gg/MjNAgXJQA" },
+    discord: { name: "NEXORA", id: "1580130903793991781", invite: "https://discord.gg/MjNAgXJQA" },
     youtube: { handle: "@Chyrx01", url: "https://www.youtube.com/@Chyrx01", subscribers: 715, videos: 135 },
     instagram: { handle: "@chyrx_01", url: "https://instagram.com/chyrx_01" },
     kick: { handle: "chyrx", url: "https://kick.com/chyrx" },

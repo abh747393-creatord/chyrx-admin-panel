@@ -61,7 +61,7 @@ const COLOURS: { value: AnnouncementColour; label: string; css: string }[] = [
 const PRESETS: { label: string; title: string; subtitle: string; colour: AnnouncementColour }[] = [
   { label: "Event Start", title: "EVENT START!", subtitle: "Get ready, everyone", colour: "gold" },
   { label: "Arena Fight", title: "ARENA FIGHT!", subtitle: "Join with /warp arena", colour: "red" },
-  { label: "Welcome", title: "WELCOME!", subtitle: "Welcome to Chyrx", colour: "aqua" },
+  { label: "Welcome", title: "WELCOME!", subtitle: "Welcome to Nexora", colour: "aqua" },
 ];
 
 interface AnnouncementHistoryItem {
@@ -258,7 +258,7 @@ export function AnnouncementCenter() {
               <label className="announcement-label" htmlFor="announcement-subtitle">Subtitle (optional)</label>
               <input id="announcement-subtitle" value={subtitle} onChange={(event) => setSubtitle(event.target.value)} placeholder="e.g. Get ready, everyone" maxLength={48} disabled={busy || style === "actionbar"} autoComplete="off" />
               {style === "actionbar" && <p className="muted small" style={{ margin: "5px 0 0" }}>The Action Bar shows one short line only; the subtitle is not used.</p>}
-              {style === "title" && size === "small" && <p className="muted small" style={{ margin: "5px 0 0" }}>Small Title is the default: a short CHYRX header appears above your message in Minecraft’s smaller subtitle line, so it stays clear of the scoreboard.</p>}
+              {style === "title" && size === "small" && <p className="muted small" style={{ margin: "5px 0 0" }}>Small Title is the default: a short NEXORA header appears above your message in Minecraft’s smaller subtitle line, so it stays clear of the scoreboard.</p>}
 
               <span className="announcement-label">Colour</span>
               <div className="announcement-options" role="group" aria-label="Announcement colour">
@@ -301,11 +301,11 @@ export function AnnouncementCenter() {
                 </>
               ) : style === "title" ? (
                 <>
-                  <div className="announcement-preview-title" style={previewTitleStyle}>{formattedPreview.header || "CHYRX"}</div>
+                  <div className="announcement-preview-title" style={previewTitleStyle}>{formattedPreview.header || "NEXORA"}</div>
                   <div className="announcement-preview-subtitle">{formattedPreview.message || "Your subtitle will appear here"}</div>
                 </>
               ) : (
-                <div className="announcement-preview-actionbar" style={previewTitleStyle}>{formattedPreview.actionBar || "CHYRX"}</div>
+                <div className="announcement-preview-actionbar" style={previewTitleStyle}>{formattedPreview.actionBar || "NEXORA"}</div>
               )}
             </div>
           </div>

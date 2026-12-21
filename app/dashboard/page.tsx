@@ -138,7 +138,7 @@ export default function DashboardPage() {
     <RequireAuth>
       <PageHead
         title={`Welcome back, ${user?.name ?? "Admin"}`}
-        sub="Chyrx Minecraft Network — live server command center."
+        sub="Nexora Minecraft Network — live server command center."
         actions={
           <>
             <span className="muted small" style={{ textAlign: "right" }}>

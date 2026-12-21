@@ -9,7 +9,7 @@ import { useAuth } from "@/lib/auth";
 import { SERVER_RULES } from "@/lib/rules";
 
 const SOCIALS = [
-  { name: "Discord", handle: "CHYRX", url: "https://discord.gg/MjNAgXJQA", note: "Community, support and announcements" },
+  { name: "Discord", handle: "NEXORA", url: "https://discord.gg/MjNAgXJQA", note: "Community, support and announcements" },
   { name: "YouTube", handle: "@Chyrx01", url: "https://www.youtube.com/@Chyrx01", note: "Server videos and updates" },
   { name: "Instagram", handle: "@chyrx_01", url: "https://instagram.com/chyrx_01", note: "Highlights and reels" },
   { name: "Kick", handle: "chyrx", url: "https://kick.com/chyrx", note: "Live streams and events" },
@@ -33,9 +33,9 @@ export default function LandingPage() {
       <header className="landing-nav">
         <div style={{ display: "flex", alignItems: "center", gap: 11, minWidth: 0 }}>
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/logo.jpg" alt="Chyrx logo" style={{ width: 42, height: 42, borderRadius: 11, objectFit: "cover" }} />
+          <img src="/logo.svg" alt="Nexora logo" style={{ width: 42, height: 42, borderRadius: 11, objectFit: "cover" }} />
           <div>
-            <div style={{ fontWeight: 900, letterSpacing: "0.12em", lineHeight: 1.05 }}>CHYRX<span style={{ color: "var(--violet)" }}>.</span></div>
+            <div style={{ fontWeight: 900, letterSpacing: "0.12em", lineHeight: 1.05 }}>NEXORA<span style={{ color: "var(--violet)" }}>.</span></div>
             <div className="small muted">Minecraft Network</div>
           </div>
         </div>
@@ -51,9 +51,9 @@ export default function LandingPage() {
 
       <section className="landing-hero">
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src="/logo.jpg" alt="Chyrx logo" style={{ width: 112, height: 112, borderRadius: 24, objectFit: "cover", boxShadow: "var(--shadow)" }} />
+        <img src="/logo.svg" alt="Nexora logo" style={{ width: 112, height: 112, borderRadius: 24, objectFit: "cover", boxShadow: "var(--shadow)" }} />
         <div className="eyebrow" style={{ marginTop: 20 }}>Premium Minecraft Network Control Center</div>
-        <h1>CHYRX<span style={{ color: "var(--violet)" }}>.</span></h1>
+        <h1>NEXORA<span style={{ color: "var(--violet)" }}>.</span></h1>
         <p className="lead">Manage the Java + Bedrock crossplay server from one clean, professional admin panel — live status, players, announcements, events, console, economy and BlueMap.</p>
         {!loading && (
           <div style={{ display: "flex", gap: 12, justifyContent: "center", flexWrap: "wrap" }}>
@@ -70,7 +70,7 @@ export default function LandingPage() {
 
       <section className="card status-hero">
         <div className="card-head">
-          <div><div className="eyebrow">Join the server</div><h2 style={{ fontSize: 24 }}>Chyrx Minecraft Server</h2></div>
+          <div><div className="eyebrow">Join the server</div><h2 style={{ fontSize: 24 }}>Nexora Minecraft Server</h2></div>
           <span className="badge badge-cyan">JAVA + BEDROCK</span>
         </div>
         <div className="config-grid">
@@ -110,7 +110,7 @@ export default function LandingPage() {
         ))}
       </div>
 
-      <h2 className="mt" style={{ textAlign: "center", fontSize: 28 }}>Find Chyrx</h2>
+      <h2 className="mt" style={{ textAlign: "center", fontSize: 28 }}>Find Nexora</h2>
       <div className="social-grid">
         {SOCIALS.map((social) => (
           <article key={social.name} className="card" style={{ marginBottom: 0 }}>
@@ -122,7 +122,7 @@ export default function LandingPage() {
         ))}
       </div>
 
-      <p className="small muted center mt">Chyrx Admin Panel — only admins can log in. Admin accounts are created by the Owner; normal players see this page only.</p>
+      <p className="small muted center mt">Nexora Admin Panel — only admins can log in. Admin accounts are created by the Owner; normal players see this page only.</p>
     </div>
   );
 }

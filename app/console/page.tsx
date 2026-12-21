@@ -141,13 +141,13 @@ export default function ConsolePage() {
           <span className="window-dots" aria-hidden="true"><span /><span /><span /></span>
           <strong style={{ display: "inline-flex", gap: 7, alignItems: "center" }}><Terminal size={16} /> Live Console</strong>
           <span className={`status-pill ${data?.server.online ? "on" : "off"}`}><span className={`dot ${data?.server.online ? "dot-on" : "dot-off"}`} />{data?.server.online ? "Online" : "Offline"}</span>
-          <span className="small muted">{data?.server.name ?? "Chyrx"} · {data?.server.version ?? "Purpur 26.3"}</span>
+          <span className="small muted">{data?.server.name ?? "Nexora"} · {data?.server.version ?? "Purpur 26.3"}</span>
           <span style={{ flex: 1 }} />
           <button type="button" className="btn-ghost btn-sm" disabled={log.length === 0} onClick={() => void copyText(terminalText, "Terminal output")}><Copy size={14} /> Copy output</button>
           <button type="button" className="btn-ghost btn-sm" disabled={log.length === 0} onClick={() => setLog([])}><Trash2 size={14} /> Clear</button>
         </div>
         <div className="terminal" ref={logRef} aria-live="polite">
-          <div className="out">Chyrx console — {data?.server.name ?? "Chyrx"} ({data?.server.version ?? "Purpur 26.3"})</div>
+          <div className="out">Nexora console — {data?.server.name ?? "Nexora"} ({data?.server.version ?? "Purpur 26.3"})</div>
           <div className="out">Type a command below. Tab completes · Enter sends · ↑ recalls history when suggestions are closed.</div>
           {log.map((entry, index) => (
             <div key={`${entry.id ?? entry.at}-${index}`} style={{ marginTop: 12 }}>

@@ -44,8 +44,8 @@ export default function LoginPage() {
   return (
     <div className="login-shell"><div className="login-wrap">
       {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img src="/logo.jpg" alt="Chyrx logo" className="login-logo" />
-      <div className="login-title">CHYRX<em>.</em></div>
+      <img src="/logo.svg" alt="Nexora logo" className="login-logo" />
+      <div className="login-title">NEXORA<em>.</em></div>
       <p className="login-sub">Premium Minecraft Network Control Center</p>
 
       <div className="card">

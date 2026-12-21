@@ -85,7 +85,7 @@ export function formatAnnouncementText(options: AnnouncementOptions): Announceme
   if ((options.size ?? "small") === "small") {
     const message = subtitle ? `${title} — ${subtitle}` : title;
     return {
-      header: "CHYRX",
+      header: "NEXORA",
       message: fitAnnouncementLine(message, ANNOUNCEMENT_LIMITS.subtitle),
       actionBar: "",
     };

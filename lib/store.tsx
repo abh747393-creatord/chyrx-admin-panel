@@ -211,7 +211,7 @@ function saveOverrides(o: Record<string, Partial<Player>>) {
 /** Offline placeholder server row — shown in live mode when the
  * server_status row is missing, so demo values are never passed off as live. */
 const OFFLINE_SERVER: PanelData["server"] = {
-  name: "Chyrx",
+  name: "Nexora",
   motd: "Live data unavailable — the VPS sync has not reported yet.",
   version: "Purpur 26.3",
   java: "80.225.200.239:25565",
@@ -229,7 +229,7 @@ const OFFLINE_SERVER: PanelData["server"] = {
 function mapServerRow(s: Record<string, unknown> | null, players: Player[]): PanelData["server"] {
   if (!s) return OFFLINE_SERVER;
   return {
-    name: "Chyrx",
+    name: "Nexora",
     motd: String(s.motd ?? ""),
     version: String(s.version ?? "Purpur 26.3"),
     java: "80.225.200.239:25565",
@@ -435,7 +435,7 @@ function simulateConsole(command: string, data: PanelData | null): string {
       return `Plugins (${names.length}): ${names.join(", ")}`;
     }
     case "version":
-      return `This server is running Purpur version 26.3 (MC: 1.21.11) — ${data?.server.name ?? "Chyrx"}`;
+      return `This server is running Purpur version 26.3 (MC: 1.21.11) — ${data?.server.name ?? "Nexora"}`;
     case "say":
       return `[Server] ${arg || "(empty message)"}`;
     case "help":
@@ -703,7 +703,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       // remains visible, so this is never presented as live data.
       const demoNow = new Date();
       const demoLogLines = [
-        `[${demoNow.toLocaleTimeString("en-GB")}] [Server thread/INFO]: [Chyrx] Demo log preview — live mode shows the real latest.log here.`,
+        `[${demoNow.toLocaleTimeString("en-GB")}] [Server thread/INFO]: [Nexora] Demo log preview — live mode shows the real latest.log here.`,
         `[${demoNow.toLocaleTimeString("en-GB")}] [Server thread/INFO]: Done (demo) — server status, TPS and players are sample data.`,
         `[${demoNow.toLocaleTimeString("en-GB")}] [Server thread/WARN]: Demo warning line for severity colour preview.`,
         `[${demoNow.toLocaleTimeString("en-GB")}] [Server thread/ERROR]: Demo error line for severity colour preview.`,

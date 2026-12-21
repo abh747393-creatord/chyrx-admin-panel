@@ -8,8 +8,9 @@ import { Shell, ToastHost } from "@/components/ui";
 const inter = Inter({ subsets: ["latin"], display: "swap" });
 
 export const metadata: Metadata = {
-  title: "Chyrx — Admin Panel",
-  description: "Admin panel for the Chyrx Minecraft server (Purpur 26.3, Java + Bedrock crossplay).",
+  title: "Nexora — Admin Panel",
+  description: "Admin panel for the Nexora Minecraft server (Purpur 26.3, Java + Bedrock crossplay).",
+  icons: { icon: "/logo.svg" },
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

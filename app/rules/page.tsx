@@ -11,7 +11,7 @@ export default function RulesPage() {
     <RequireAuth>
       <PageHead
         title="Server Rules"
-        sub="Play fair, be kind, and keep Chyrx fun for everyone. You can also type /rules in game to see these rules."
+        sub="Play fair, be kind, and keep Nexora fun for everyone. You can also type /rules in game to see these rules."
         actions={<span className="badge badge-violet">10 RULES</span>}
       />
       <div className="rules-grid">

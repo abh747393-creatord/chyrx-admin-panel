@@ -42,7 +42,7 @@ export default function ServerPage() {
 
   return (
     <RequireAuth>
-      <PageHead title="Server Details" sub="Chyrx Minecraft Network — connection, worlds, live status and server settings." />
+      <PageHead title="Server Details" sub="Nexora Minecraft Network — connection, worlds, live status and server settings." />
       {loading || !data ? (
         <div className="grid grid-2">{[0,1].map((i) => <div key={i} className="card"><Skeleton height={24} /><div style={{ marginTop: 14 }}><Skeleton height={18} width="70%" /></div></div>)}</div>
       ) : (
