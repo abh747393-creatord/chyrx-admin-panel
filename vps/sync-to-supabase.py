@@ -737,7 +737,7 @@ def build_snapshot():
     except Exception:  # noqa: BLE001
         pass
 
-    motd = "CHYRX | Java + Bedrock Crossplay"
+    motd = "NEXORA | Java + Bedrock Crossplay"
     try:
         props = read_text(MC / "server.properties")
         m = re.search(r"^motd=(.+)$", props, re.M)
@@ -770,7 +770,7 @@ def build_snapshot():
 
     snapshot = {
         "server": {
-            "name": "Chyrx",
+            "name": "Nexora",
             "motd": motd,
             "version": version,
             "java": "80.225.200.239:25565",
@@ -1015,6 +1015,14 @@ def main():
         try:
             push_to_supabase(snapshot)
             log("Live Supabase push: DONE")
+            try:
+                import shop_panel
+                rows, meta = shop_panel.catalog()
+                sb_request("POST", "shop_items?on_conflict=id", rows)
+                sb_request("POST", "shop_meta?on_conflict=id", [meta])
+                log(f"Shop catalog push: {len(rows)} items, {meta['tx_count']} tx")
+            except Exception as exc:  # noqa: BLE001
+                log(f"Shop catalog push failed (non-fatal): {exc}")
         except urllib.error.HTTPError as exc:
             log(f"Live Supabase push FAILED: HTTP {exc.code} "
                 f"{exc.read().decode()[:300]}")

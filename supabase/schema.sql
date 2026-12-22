@@ -324,3 +324,46 @@ alter publication supabase_realtime add table public.server_logs;
 alter publication supabase_realtime add table public.console_commands;
 alter publication supabase_realtime add table public.admin_actions;
 alter publication supabase_realtime add table public.audit_log;
+
+-- Shop Prices page (2026-12-22): live catalog + transaction stats synced
+-- from the VPS (EconomyShopGUI shops/*.yml + transactions.db), and a
+-- queue of admin stock/sell toggles the VPS relay applies to the real
+-- in-game shop (buy:-1 = out of stock, sell:-1 = selling disabled).
+create table if not exists public.shop_items (
+  id text primary key,              -- '<file>|<item key>'
+  file text not null,
+  item_key text not null,
+  material text,
+  buy_price double precision,       -- -1 = out of stock
+  sell_price double precision,      -- -1 = sell disabled
+  bought_count bigint not null default 0,
+  sold_count bigint not null default 0,
+  updated_at timestamptz not null default now()
+);
+create table if not exists public.shop_meta (
+  id int primary key,
+  tx_count bigint not null default 0,
+  tx_from timestamptz,
+  tx_to timestamptz,
+  synced_at timestamptz
+);
+create table if not exists public.shop_actions (
+  id bigint generated always as identity primary key,
+  item_id text not null,
+  action text not null check (action in ('out_of_stock','in_stock','sell_off','sell_on')),
+  status text not null default 'queued' check (status in ('queued','done','failed')),
+  result text,
+  created_by text,
+  created_at timestamptz not null default now()
+);
+alter table public.shop_items enable row level security;
+alter table public.shop_meta enable row level security;
+alter table public.shop_actions enable row level security;
+create policy "shop read" on public.shop_items for select to authenticated using (true);
+create policy "shop meta read" on public.shop_meta for select to authenticated using (true);
+create policy "shop actions read" on public.shop_actions for select to authenticated using (true);
+create policy "shop actions insert" on public.shop_actions for insert to authenticated with check (true);
+grant select on public.shop_items to authenticated;
+grant select on public.shop_meta to authenticated;
+grant select, insert on public.shop_actions to authenticated;
+insert into public.shop_meta (id) values (1) on conflict (id) do nothing;

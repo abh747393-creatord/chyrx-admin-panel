@@ -349,6 +349,92 @@ def action_to_command(action, target_name, details):
     return None
 
 
+def rewrite_console_command(command):
+    """Panel-typed commands that need a namespace prefix before they hit
+    the console.
+
+    locate: bare /locate is Essentials' player-locator (/locate [player]).
+    Essentials' disabled-commands only blocks players — the console still
+    routes to Essentials, so `locate structure #minecraft:village` from
+    the panel died with "Too many arguments. /locate [player]". Vanilla
+    structure/biome/poi lookups need the minecraft: prefix. Only rewrite
+    when the second word is a vanilla locate subcommand, so `locate
+    <player>` and everything else pass through untouched. Fixed
+    2026-12-13 after Rocky's panel locate failed.
+    """
+    parts = command.split()
+    if (len(parts) >= 2 and parts[0].lower() == "locate"
+            and parts[1].lower() in ("structure", "biome", "poi")):
+        return "minecraft:locate " + command.split(None, 1)[1]
+    return rewrite_stale_announcement(command)
+
+
+# Exact title/subtitle texts the pre-2026-12-14 panel bundle sent for
+# Admin Abuse events and presets, mapped to the new small English lines.
+# A stale browser tab or cached deploy can still send these; rewriting
+# them here means players never see the big cut-off Hinglish titles.
+_STALE_TITLES = {
+    "BOSS SPAWN HO GAYA!": ("CHYRX", "red"),
+    "EVENT START!": ("CHYRX", "gold"),
+    "ARENA FIGHT!": ("CHYRX", "red"),
+    "WELCOME TO CHYRX!": ("CHYRX", "aqua"),
+}
+_STALE_SUBTITLES = {
+    "WITHER BOSS \u2014 $100,000 pool \u2014 /warp arena, damage % par reward milega":
+        "Wither \u2014 $100k pool \u2014 /warp arena",
+    "WARDEN BOSS \u2014 $75,000 pool \u2014 /warp arena, damage % par reward milega":
+        "Warden \u2014 $75k pool \u2014 /warp arena",
+    "IRON GOLEM ARMY \u2014 $10,000 per golem \u2014 /warp arena, damage % par reward milega":
+        "Golems \u2014 $10k each \u2014 /warp arena",
+    "Admin Abuse \u2014 online players ko paisa mil gaya":
+        "Everyone received money",
+    "Sab players tayyar ho jao": "EVENT START! \u2014 Get ready, everyone",
+    "/warp arena \u2014 abhi join karo": "ARENA FIGHT! \u2014 Join with /warp arena",
+    "Java + Bedrock Crossplay": "WELCOME! \u2014 Welcome to Chyrx",
+}
+
+
+def rewrite_stale_announcement(command):
+    """Rewrite known old-format announcement title commands.
+
+    Only exact matches of the old event/preset texts are touched; custom
+    announcements and new-client commands pass through unchanged. The
+    Give All Money title carries the amount ('SAB KO $X MILA!'), so it is
+    matched by pattern and becomes the short CHYRX header (the subtitle
+    rewrite above carries the message).
+    """
+    parts = command.split(None, 3)
+    if len(parts) < 4 or parts[0].lower() != "title" or parts[1] != "@a":
+        return command
+    kind = parts[2].lower()
+    if kind not in ("title", "subtitle"):
+        return command
+    try:
+        component = json.loads(parts[3])
+    except ValueError:
+        return command
+    if not isinstance(component, dict):
+        return command
+    text = component.get("text")
+    if not isinstance(text, str):
+        return command
+    if kind == "title":
+        if text in _STALE_TITLES:
+            new_text, colour = _STALE_TITLES[text]
+        elif text.startswith("SAB KO $") and text.endswith(" MILA!"):
+            new_text, colour = "CHYRX", "gold"
+        else:
+            return command
+        return "title @a title " + json.dumps(
+            {"text": new_text, "color": colour, "bold": True},
+            ensure_ascii=False)
+    if text in _STALE_SUBTITLES:
+        return "title @a subtitle " + json.dumps(
+            {"text": _STALE_SUBTITLES[text], "color": "yellow",
+             "bold": True}, ensure_ascii=False)
+    return command
+
+
 def process_console_commands():
     for row in poll_table("console_commands"):
         rid = row["id"]
@@ -356,6 +442,7 @@ def process_console_commands():
         # commands without a slash, and normalising here keeps behaviour
         # identical whether the panel sent "/list" or "list".
         command = (row.get("command") or "").strip().lstrip("/")
+        command = rewrite_console_command(command)
         log(f"console_commands #{rid}: {command!r}")
         if not command:
             update_row("console_commands", rid,
@@ -456,6 +543,25 @@ def process_admin_actions():
                        {"status": "failed", "result": f"error: {exc}"})
 
 
+def process_shop_actions():
+    """Apply queued Shop Prices toggles to the real in-game shop."""
+    try:
+        rows = poll_table("shop_actions")
+    except Exception:  # table not created yet — stay quiet
+        return
+    for row in rows:
+        rid, item_id, action = row["id"], row.get("item_id"), row.get("action")
+        try:
+            import shop_panel
+            result = shop_panel.apply_action(item_id, action)
+            send_to_console("sreload")
+            update_row("shop_actions", rid, {"status": "done", "result": result})
+            log(f"shop_actions #{rid}: {action} {item_id} -> {result}")
+        except Exception as exc:  # noqa: BLE001
+            update_row("shop_actions", rid,
+                       {"status": "failed", "result": str(exc)[:300]})
+            log(f"shop_actions #{rid} failed: {exc}")
+
 def live_loop(once=False):
     if not SUPABASE_URL or not SUPABASE_KEY:
         raise SystemExit("Live mode needs SUPABASE_URL + "
@@ -469,6 +575,7 @@ def live_loop(once=False):
         try:
             process_console_commands()
             process_admin_actions()
+            process_shop_actions()
             cycle += 1
             # Stale-row sweep once a minute (every 30th 2s cycle).
             if cycle % 30 == 0:

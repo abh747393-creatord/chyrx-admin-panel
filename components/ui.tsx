@@ -22,6 +22,7 @@ import {
   ScrollText,
   Search,
   Server,
+  Store,
   Share2,
   ShieldCheck,
   Swords,
@@ -288,6 +289,7 @@ const NAV_SECTIONS: { section: string; items: NavItem[] }[] = [
     section: "Management",
     items: [
       { href: "/economy", label: "Economy", icon: <Coins size={18} /> },
+      { href: "/shop", label: "Shop Prices", icon: <Store size={18} /> },
       { href: "/leaderboards", label: "Leaderboards", icon: <Trophy size={18} /> },
       { href: "/announcements", label: "Announcements", icon: <Megaphone size={18} />, adminOnly: true },
       { href: "/admin-events", label: "Admin Abuse Events", icon: <Swords size={18} />, adminOnly: true },
@@ -312,6 +314,7 @@ const PAGE_TITLES: Record<string, { title: string; crumb: string }> = {
   "/staff-logs": { title: "Staff Logs", crumb: "Server Management / Staff Logs" },
   "/map": { title: "Live Map", crumb: "Server Management / Live Map" },
   "/economy": { title: "Economy", crumb: "Management / Economy" },
+  "/shop": { title: "Shop Prices", crumb: "Management / Shop Prices" },
   "/leaderboards": { title: "Leaderboards", crumb: "Management / Leaderboards" },
   "/announcements": { title: "Announcements", crumb: "Management / Announcements" },
   "/admin-events": { title: "Admin Abuse Events", crumb: "Management / Admin Abuse Events" },
