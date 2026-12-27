@@ -397,16 +397,15 @@ def action_to_command(action, target_name, details):
             return None
         return f"nightmarket set {item} {nm_price:g}"
     if action == "nightmarket_time":
-        # Merchant active window (Rocky order 2026-12-27): start/end hour
-        # in server time (PKT). 0-24 = always open, wraps midnight.
+        # Item duration (Rocky order 2026-12-27): how long the set item
+        # stays before a random item takes over.
         try:
-            start = int(details.get("start_hour"))
-            end = int(details.get("end_hour"))
+            hours = float(details.get("duration_hours"))
         except (TypeError, ValueError):
             return None
-        if not (0 <= start <= 23 and 1 <= end <= 24 and start != end):
+        if not (0.05 <= hours <= 168):
             return None
-        return f"nightmarket time {start} {end}"
+        return f"nightmarket duration {hours:g}"
     if action == "nightmarket_random":
         # Random item + price (Rocky order 2026-12-27). No details needed;
         # the plugin picks from its common-item pool with a price cap.

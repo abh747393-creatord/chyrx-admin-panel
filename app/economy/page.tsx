@@ -58,8 +58,7 @@ function NightMarketCard() {
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const [randomizing, setRandomizing] = useState(false);
-  const [startHour, setStartHour] = useState("0");
-  const [endHour, setEndHour] = useState("24");
+  const [durationHours, setDurationHours] = useState("2");
   const [savingTime, setSavingTime] = useState(false);
   const [picker, setPicker] = useState<PickerItem[]>([]);
   const [pickerQuery, setPickerQuery] = useState("");
@@ -146,18 +145,16 @@ function NightMarketCard() {
 
   async function saveTime() {
     if (!user) return;
-    const start = Number(startHour);
-    const end = Number(endHour);
-    if (!Number.isInteger(start) || !Number.isInteger(end) ||
-        start < 0 || start > 23 || end < 1 || end > 24 || start === end) {
-      setError("Open hours: start 0-23, end 1-24, and different. Use 0 and 24 for always open.");
+    const hours = Number(durationHours);
+    if (!Number.isFinite(hours) || hours < 0.05 || hours > 168) {
+      setError("Duration must be between 0.05 and 168 hours.");
       return;
     }
     setError(""); setSavingTime(true);
     try {
-      await submitNightMarketTime(user, start, end);
+      await submitNightMarketTime(user, hours, 0);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not queue the hours change.");
+      setError(e instanceof Error ? e.message : "Could not queue the duration change.");
     } finally { setSavingTime(false); }
   }
 
@@ -248,19 +245,15 @@ function NightMarketCard() {
         </button>
       </div>
       <div className="toolbar" style={{ marginBottom: 10 }}>
-        <span className="small">Open hours (PKT):</span>
-        <input type="number" min="0" max="23" step="1" value={startHour}
-          onChange={(e) => setStartHour(e.target.value)} aria-label="Night Market start hour"
+        <span className="small">Item stays for</span>
+        <input type="number" min="0.05" max="168" step="0.5" value={durationHours}
+          onChange={(e) => setDurationHours(e.target.value)} aria-label="Night Market duration hours"
           style={{ width: 80 }} />
-        <span className="small">:00 to</span>
-        <input type="number" min="1" max="24" step="1" value={endHour}
-          onChange={(e) => setEndHour(e.target.value)} aria-label="Night Market end hour"
-          style={{ width: 80 }} />
-        <span className="small">:00</span>
+        <span className="small">hours</span>
         <button type="button" onClick={() => void saveTime()} disabled={savingTime}>
-          {savingTime ? "Saving…" : "Save Hours"}
+          {savingTime ? "Saving…" : "Save Time"}
         </button>
-        <span className="muted small">0 to 24 = always open. Example: 20 to 2 = 8 PM to 2 AM.</span>
+        <span className="muted small">After this time a random item takes over automatically.</span>
       </div>
       {error ? <p className="small" style={{ color: "var(--red, #e5484d)", margin: "0 0 10px" }}>{error}</p> : null}
       <p className="muted small" style={{ margin: 0 }}>

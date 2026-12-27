@@ -1182,14 +1182,14 @@ export function DataProvider({ children }: { children: ReactNode }) {
           target_uuid: "server",
           target_name: "server",
           action: "nightmarket_time",
-          details: { start_hour: startHour, end_hour: endHour, issued_by_name: user.name },
+          details: { duration_hours: startHour, issued_by_name: user.name },
           issued_by: user.id,
           status: "queued",
         })
         .select("id")
         .single();
       if (error || !inserted) throw new Error(error?.message ?? "insert failed");
-      showToast(`Queued: Night Market open ${startHour}:00-${endHour}:00 PKT — the VPS relay will apply it.`, "success");
+      showToast(`Queued: Night Market item stays ${startHour} hours — the VPS relay will apply it.`, "success");
       void pollAdminActionResult((inserted as { id: string }).id, "nightmarket_time", "Night Market hours");
     },
     [],
