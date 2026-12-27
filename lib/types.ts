@@ -145,7 +145,23 @@ export type AdminActionType =
   | "remove_item"
   | "clear_inventory"
   | "heal"
-  | "feed";
+  | "feed"
+  | "temp_ban"
+  | "temp_mute"
+  | "warn"
+  | "freeze"
+  | "unfreeze"
+  | "jail"
+  | "unjail"
+  | "teleport"
+  | "gamemode"
+  | "kit_reset"
+  | "quest_reset"
+  | "remove_ender_item"
+  | "rank_temp"
+  | "potion_effect"
+  | "clear_effects"
+  | "alt_check";
 
 /** Server power actions — NOT player actions and NOT console commands.
  * They go through their own admin_action types that only the relay

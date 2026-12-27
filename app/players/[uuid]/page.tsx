@@ -14,11 +14,12 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { Backpack, Coins, Heart, PackageOpen, RefreshCw, ShieldCheck, Sparkles, UserRound } from "lucide-react";
+import { Backpack, Coins, FlaskConical, Heart, History, PackageOpen, RefreshCw, ShieldAlert, ShieldCheck, Snowflake, Sparkles, StickyNote, UserRound } from "lucide-react";
 import { ConfirmModal, PageHead, PlayerAvatar, RankBadge, RequireAuth, OnlineDot } from "@/components/ui";
 import { useAuth } from "@/lib/auth";
 import { useData } from "@/lib/store";
 import { showToast } from "@/lib/toast";
+import { getSupabase } from "@/lib/supabase";
 import { RANK_GROUPS, formatBalance, isAdminRole, isOwnerRole, rankLabel, type AdminActionType, type InventoryItem } from "@/lib/types";
 
 // Item icons: LOCAL textures first (public/items/, served by Vercel from
@@ -133,7 +134,23 @@ export default function PlayerDetailPage() {
   const [giveMessage, setGiveMessage] = useState("");
   const [refreshing, setRefreshing] = useState(false);
   const [refreshedAt, setRefreshedAt] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<"overview" | "inventory" | "ender" | "admin">("overview");
+  const [activeTab, setActiveTab] = useState<"overview" | "inventory" | "ender" | "admin" | "history">("overview");
+  const [balanceReason, setBalanceReason] = useState("");
+  const [tempDuration, setTempDuration] = useState("1d");
+  const [tempReason, setTempReason] = useState("");
+  const [warnReason, setWarnReason] = useState("");
+  const [jailDuration, setJailDuration] = useState("30m");
+  const [tpTarget, setTpTarget] = useState("");
+  const [gamemodeInput, setGamemodeInput] = useState("survival");
+  const [effectInput, setEffectInput] = useState("night_vision");
+  const [effectMinutes, setEffectMinutes] = useState("10");
+  const [amplifierInput, setAmplifierInput] = useState("0");
+  const [rankTempGroup, setRankTempGroup] = useState("vip");
+  const [rankTempDuration, setRankTempDuration] = useState("30d");
+  const [noteText, setNoteText] = useState("");
+  const [warnCount, setWarnCount] = useState<number | null>(null);
+  const [historyRows, setHistoryRows] = useState<{ at: string; who: string; what: string; status: string; detail: string }[]>([]);
+  const [notes, setNotes] = useState<{ at: string; who: string; note: string }[]>([]);
 
   interface PendingConfirm {
     title: string;
@@ -162,6 +179,55 @@ export default function PlayerDetailPage() {
       setQuestInput(String(player.questPoints));
     }
   }, [player]);
+
+  // Action history + warnings + notes for this player (admin only).
+  // Sources: admin_actions (panel actions, issued_by_name in details)
+  // and audit_log (warn / player_note entries written by this page).
+  const loadHistory = async () => {
+    const sb = getSupabase();
+    if (!sb || !player) return;
+    const [actionsRes, auditRes] = await Promise.all([
+      sb.from("admin_actions").select("action, details, status, result, created_at")
+        .eq("target_uuid", player.uuid).order("created_at", { ascending: false }).limit(100),
+      sb.from("audit_log").select("action, details, created_at")
+        .eq("details->>target_uuid", player.uuid).order("created_at", { ascending: false }).limit(100),
+    ]);
+    const rows: { at: string; who: string; what: string; status: string; detail: string }[] = [];
+    for (const r of (actionsRes.data ?? []) as Record<string, unknown>[]) {
+      const d = (r.details ?? {}) as Record<string, unknown>;
+      rows.push({
+        at: String(r.created_at ?? ""),
+        who: String(d.issued_by_name ?? "admin"),
+        what: String(r.action ?? ""),
+        status: String(r.status ?? ""),
+        detail: [d.reason ? `Reason: ${String(d.reason)}` : "", d.amount !== undefined ? `Amount: ${String(d.amount)}` : "",
+                 d.duration ? `Duration: ${String(d.duration)}` : "", String(r.result ?? "")].filter(Boolean).join(" · "),
+      });
+    }
+    let warns = 0;
+    const noteRows: { at: string; who: string; note: string }[] = [];
+    for (const r of (auditRes.data ?? []) as Record<string, unknown>[]) {
+      const d = (r.details ?? {}) as Record<string, unknown>;
+      if (r.action === "warn") warns += 1;
+      if (r.action === "player_note") {
+        noteRows.push({ at: String(r.created_at ?? ""), who: String(d.issued_by_name ?? "admin"), note: String(d.note ?? "") });
+      }
+      rows.push({
+        at: String(r.created_at ?? ""), who: String(d.issued_by_name ?? "admin"),
+        what: String(r.action ?? ""), status: "recorded",
+        detail: String(d.reason ?? d.note ?? ""),
+      });
+    }
+    rows.sort((a, b) => b.at.localeCompare(a.at));
+    setHistoryRows(rows);
+    setNotes(noteRows);
+    setWarnCount(warns);
+  };
+
+  useEffect(() => {
+    if (player && isAdminRole(user?.role)) void loadHistory();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [player?.uuid, user?.role]);
 
   async function onRefresh() {
     setRefreshing(true);
@@ -203,6 +269,45 @@ export default function PlayerDetailPage() {
     }
   }
 
+  async function addWarn() {
+    if (!user || !player) return;
+    const reason = warnReason.trim();
+    if (!reason) return showToast("Warning reason is required.", "warn");
+    const sb = getSupabase();
+    const nextCount = (warnCount ?? 0) + 1;
+    if (sb) {
+      const { error } = await sb.from("audit_log").insert({
+        actor: user.id, action: "warn",
+        details: { target_uuid: player.uuid, target_name: player.name, reason, issued_by_name: user.name },
+      });
+      if (error) return showToast(`Could not record warning: ${error.message}`, "warn");
+    }
+    await run("warn", { reason });
+    if (nextCount >= 3) {
+      // Rocky rule: 3 warnings = auto temp ban (1 day).
+      await run("temp_ban", { duration: "1d", reason: `3 warnings reached (latest: ${reason})` });
+      showToast(`${player.name} reached ${nextCount} warnings — auto temp ban (1d) queued.`, "warn");
+    }
+    setWarnReason("");
+    void loadHistory();
+  }
+
+  async function addNote() {
+    if (!user || !player) return;
+    const note = noteText.trim();
+    if (!note) return showToast("Write a note first.", "warn");
+    const sb = getSupabase();
+    if (!sb) return showToast("Notes need live mode (Supabase).", "warn");
+    const { error } = await sb.from("audit_log").insert({
+      actor: user.id, action: "player_note",
+      details: { target_uuid: player.uuid, target_name: player.name, note, issued_by_name: user.name },
+    });
+    if (error) return showToast(`Could not save note: ${error.message}`, "warn");
+    setNoteText("");
+    showToast("Note saved.", "success");
+    void loadHistory();
+  }
+
   const askConfirm = (p: PendingConfirm) => setPending(p);
   const confirmPending = () => {
     if (!pending) return;
@@ -242,6 +347,7 @@ export default function PlayerDetailPage() {
             {player.op && <span className="badge badge-cyan">OP</span>}
             {player.banned && <span className="badge badge-red">BANNED</span>}
             {player.muted && <span className="badge badge-violet">MUTED</span>}
+            {warnCount !== null && warnCount > 0 && <span className="badge badge-red">{warnCount} warning{warnCount === 1 ? "" : "s"}</span>}
           </div>
           <div className="small muted" style={{ marginTop: 8 }}><code>{player.uuid}</code></div>
         </div>
@@ -258,6 +364,7 @@ export default function PlayerDetailPage() {
           ["inventory", "Inventory", <Backpack key="inventory" size={16} />],
           ["ender", "Ender Chest", <PackageOpen key="ender" size={16} />],
           ["admin", "Admin Actions", <ShieldCheck key="admin" size={16} />],
+          ["history", "History & Notes", <History key="history" size={16} />],
         ] as const).map(([tab, label, icon]) => (
           <button key={tab} type="button" role="tab" aria-selected={activeTab === tab} className={activeTab === tab ? "active" : ""} onClick={() => setActiveTab(tab)}>
             {icon} {label}
@@ -359,10 +466,27 @@ export default function PlayerDetailPage() {
       {activeTab === "ender" && (
         <div className="card">
           <div className="card-head">
-            <div><h2>Ender Chest</h2><p className="muted small" style={{ margin: 0 }}>All 27 synced slots. Vanilla /clear cannot remove Ender Chest items, so no unsafe remove button is shown.</p></div>
+            <div><h2>Ender Chest</h2><p className="muted small" style={{ margin: 0 }}>All 27 synced slots. The × button removes that slot (online via data command, offline via playerdata edit).</p></div>
             <span className="badge">{player.enderChest.length} filled slots</span>
           </div>
-          <InventoryGrid title="Ender Chest (27 slots)" items={player.enderChest} slots={27} />
+          <InventoryGrid
+            title="Ender Chest (27 slots)"
+            items={player.enderChest}
+            slots={27}
+            onRemoveItem={
+              isAdmin
+                ? (item) =>
+                    askConfirm({
+                      title: "Remove Ender Chest item",
+                      message: `Remove ${item.name} ×${item.count} from ${player.name}'s Ender Chest (slot ${item.slot})? This cannot be undone.`,
+                      confirmLabel: "Remove",
+                      danger: true,
+                      action: "remove_ender_item",
+                      details: { slot: item.slot, itemId: item.id, count: item.count },
+                    })
+                : undefined
+            }
+          />
         </div>
       )}
 
@@ -391,12 +515,17 @@ export default function PlayerDetailPage() {
                 <label>Amount ($)</label>
                 <input type="number" step="0.01" value={balanceInput} onChange={(e) => setBalanceInput(e.target.value)} />
               </div>
+              <div className="field">
+                <label>Reason (required — saved in the action log)</label>
+                <input value={balanceReason} onChange={(e) => setBalanceReason(e.target.value)} placeholder="Why is this balance changing?" maxLength={200} />
+              </div>
               <button
                 className="btn-primary"
                 disabled={busy}
                 onClick={() => {
                   const v = Number(balanceInput);
                   if (!Number.isFinite(v) || v < 0) return showToast("Enter a valid non-negative amount.", "warn");
+                  if (!balanceReason.trim()) return showToast("Balance reason is required — it is saved in the action log.", "warn");
                   // Round to cents — the relay gets a clean 2-decimal
                   // amount, and the confirm text never shows a raw float.
                   const rounded = Math.round(v * 100) / 100;
@@ -411,10 +540,10 @@ export default function PlayerDetailPage() {
                         : `Take $${shown} from ${player.name}`;
                   askConfirm({
                     title: "Balance",
-                    message: `${verb}?`,
+                    message: `${verb}? Reason: "${balanceReason.trim()}"`,
                     confirmLabel: balanceMode === "set" ? "Set balance" : balanceMode === "give" ? "Give" : "Take",
                     action,
-                    details: { value: rounded },
+                    details: { value: rounded, reason: balanceReason.trim() },
                   });
                 }}
               >
@@ -620,6 +749,166 @@ export default function PlayerDetailPage() {
                 </button>
               </div>
             </div>
+
+            <div className="action-group">
+              <h3><ShieldAlert size={17} /> Punishments</h3>
+              <p className="small muted">Warnings: <strong>{warnCount ?? "…"}</strong> — 3 warnings = auto temp ban (1 day).</p>
+              <div className="field">
+                <label>Temp ban / temp mute duration</label>
+                <select value={tempDuration} onChange={(e) => setTempDuration(e.target.value)}>
+                  <option value="1h">1 hour</option>
+                  <option value="6h">6 hours</option>
+                  <option value="1d">1 day</option>
+                  <option value="3d">3 days</option>
+                  <option value="7d">7 days</option>
+                  <option value="30d">30 days</option>
+                </select>
+              </div>
+              <div className="field">
+                <label>Reason (temp ban / temp mute)</label>
+                <input value={tempReason} onChange={(e) => setTempReason(e.target.value)} placeholder="Reason shown to the player" maxLength={200} />
+              </div>
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                <button className="btn-danger" disabled={busy} onClick={() => askConfirm({
+                  title: "Temp ban", message: `Temp ban ${player.name} for ${tempDuration}?${tempReason.trim() ? ` Reason: "${tempReason.trim()}"` : ""}`,
+                  confirmLabel: "Temp ban", danger: true, action: "temp_ban",
+                  details: { duration: tempDuration, reason: tempReason.trim() },
+                })}>Temp ban</button>
+                <button disabled={busy} onClick={() => askConfirm({
+                  title: "Temp mute", message: `Temp mute ${player.name} for ${tempDuration}?${tempReason.trim() ? ` Reason: "${tempReason.trim()}"` : ""}`,
+                  confirmLabel: "Temp mute", action: "temp_mute",
+                  details: { duration: tempDuration, reason: tempReason.trim() },
+                })}>Temp mute</button>
+              </div>
+              <div className="field mt">
+                <label>Warning reason (required)</label>
+                <input value={warnReason} onChange={(e) => setWarnReason(e.target.value)} placeholder="Why is this player being warned?" maxLength={200} />
+              </div>
+              <button disabled={busy} onClick={() => askConfirm({
+                title: "Warn player",
+                message: `Warn ${player.name}? This will be warning #${(warnCount ?? 0) + 1}.${(warnCount ?? 0) + 1 >= 3 ? " That reaches 3 warnings — an auto temp ban (1 day) will also be applied." : ""}`,
+                confirmLabel: "Warn", danger: (warnCount ?? 0) + 1 >= 3,
+                run: () => addWarn(),
+              })}>Warn player</button>
+              <h3 className="mt"><Snowflake size={17} /> Freeze & Jail</h3>
+              <p className="small muted">Freeze stops walking and jumping (player must be online). Jail sends the player to the Essentials jail at lobby spawn for the chosen time.</p>
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                <button disabled={busy} onClick={() => void run("freeze", {})}>Freeze</button>
+                <button disabled={busy} onClick={() => void run("unfreeze", {})}>Unfreeze</button>
+              </div>
+              <div className="field mt">
+                <label>Jail duration</label>
+                <select value={jailDuration} onChange={(e) => setJailDuration(e.target.value)}>
+                  <option value="10m">10 minutes</option>
+                  <option value="30m">30 minutes</option>
+                  <option value="1h">1 hour</option>
+                  <option value="6h">6 hours</option>
+                  <option value="1d">1 day</option>
+                </select>
+              </div>
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                <button disabled={busy} onClick={() => askConfirm({
+                  title: "Jail player", message: `Jail ${player.name} for ${jailDuration}?`,
+                  confirmLabel: "Jail", danger: true, action: "jail", details: { duration: jailDuration },
+                })}>Jail</button>
+                <button disabled={busy} onClick={() => void run("unjail", {})}>Unjail</button>
+              </div>
+            </div>
+
+            <div className="action-group">
+              <h3><Sparkles size={17} /> Player Control</h3>
+              <div className="field">
+                <label>Teleport to player (name) — or use Spawn</label>
+                <input value={tpTarget} onChange={(e) => setTpTarget(e.target.value)} placeholder="Player name" maxLength={32} />
+              </div>
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                <button disabled={busy} onClick={() => void run("teleport", { destination: "spawn" })}>Teleport to spawn</button>
+                <button disabled={busy || !tpTarget.trim()} onClick={() => void run("teleport", { destination: tpTarget.trim() })}>Teleport to player</button>
+              </div>
+              <div className="field mt">
+                <label>Gamemode</label>
+                <select value={gamemodeInput} onChange={(e) => setGamemodeInput(e.target.value)}>
+                  <option value="survival">Survival</option>
+                  <option value="creative">Creative</option>
+                  <option value="adventure">Adventure</option>
+                  <option value="spectator">Spectator</option>
+                </select>
+              </div>
+              <button disabled={busy} onClick={() => void run("gamemode", { mode: gamemodeInput })}>Set gamemode</button>
+              <h3 className="mt"><FlaskConical size={17} /> Potion Effects</h3>
+              <div className="field">
+                <label>Effect</label>
+                <select value={effectInput} onChange={(e) => setEffectInput(e.target.value)}>
+                  <option value="night_vision">Night Vision</option>
+                  <option value="speed">Speed</option>
+                  <option value="strength">Strength</option>
+                  <option value="regeneration">Regeneration</option>
+                  <option value="invisibility">Invisibility</option>
+                  <option value="jump_boost">Jump Boost</option>
+                  <option value="water_breathing">Water Breathing</option>
+                  <option value="fire_resistance">Fire Resistance</option>
+                  <option value="resistance">Resistance</option>
+                  <option value="haste">Haste</option>
+                  <option value="slow_falling">Slow Falling</option>
+                </select>
+              </div>
+              <div className="field">
+                <label>Duration (minutes)</label>
+                <input type="number" min="1" max="10080" value={effectMinutes} onChange={(e) => setEffectMinutes(e.target.value)} />
+              </div>
+              <div className="field">
+                <label>Amplifier (0 = level I, 1 = level II, …)</label>
+                <input type="number" min="0" max="10" value={amplifierInput} onChange={(e) => setAmplifierInput(e.target.value)} />
+              </div>
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                <button disabled={busy} onClick={() => {
+                  const mins = Number(effectMinutes); const amp = Number(amplifierInput);
+                  if (!Number.isInteger(mins) || mins < 1 || mins > 10080 || !Number.isInteger(amp) || amp < 0 || amp > 10)
+                    return showToast("Minutes must be 1–10080 and amplifier 0–10.", "warn");
+                  void run("potion_effect", { effect: effectInput, minutes: mins, amplifier: amp });
+                }}>Apply effect</button>
+                <button disabled={busy} onClick={() => void run("clear_effects", {})}>Clear effects</button>
+              </div>
+            </div>
+
+            <div className="action-group">
+              <h3><History size={17} /> Resets, Rank Expiry & Checks</h3>
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                <button disabled={busy} onClick={() => askConfirm({
+                  title: "Reset kit cooldowns", message: `Clear all kit cooldowns for ${player.name}? They can claim kits again immediately.`,
+                  confirmLabel: "Reset kits", action: "kit_reset", details: {},
+                })}>Reset kit cooldowns</button>
+                <button className="btn-danger" disabled={busy} onClick={() => askConfirm({
+                  title: "Reset quest progress", message: `Clear ALL quest progress for ${player.name}? This cannot be undone.`,
+                  confirmLabel: "Reset quests", danger: true, action: "quest_reset", details: {},
+                })}>Reset quest progress</button>
+                <button disabled={busy} onClick={() => void run("alt_check", {})}>Alt account check</button>
+              </div>
+              <p className="small muted">Alt check compares the last IP in Essentials userdata and reports other accounts on the same IP in the result toast and History tab.</p>
+              <div className="field mt">
+                <label>Temporary rank (expires automatically)</label>
+                <select value={rankTempGroup} onChange={(e) => setRankTempGroup(e.target.value)}>
+                  {RANK_GROUPS.filter((g) => g !== "owner" && g !== "default").map((g) => (
+                    <option key={g} value={g}>{rankLabel(g)}</option>
+                  ))}
+                </select>
+              </div>
+              <div className="field">
+                <label>Rank duration</label>
+                <select value={rankTempDuration} onChange={(e) => setRankTempDuration(e.target.value)}>
+                  <option value="7d">7 days</option>
+                  <option value="14d">14 days</option>
+                  <option value="30d">30 days</option>
+                  <option value="90d">90 days</option>
+                </select>
+              </div>
+              <button disabled={busy} onClick={() => askConfirm({
+                title: "Temporary rank",
+                message: `Give ${player.name} ${rankLabel(rankTempGroup)} for ${rankTempDuration}? It expires automatically (LuckPerms addtemp).`,
+                confirmLabel: "Give temp rank", action: "rank_temp",
+                details: { group: rankTempGroup, duration: rankTempDuration },
+              })}>Give temporary rank</button>
+            </div>
           </div>
           {isOwner && panelRole !== "owner" && (
             <div style={{ borderTop: "1px solid var(--border)", marginTop: 16, paddingTop: 16 }}>
@@ -668,6 +957,47 @@ export default function PlayerDetailPage() {
               {!panelRole && <p className="small muted">No panel account yet — create one from the Admins page first.</p>}
             </div>
           )}
+        </div>
+      )}
+
+      {activeTab === "history" && isAdmin && (
+        <div className="card">
+          <h2><History size={18} /> Action History</h2>
+          <p className="small muted">Every panel action on {player.name} — who did it, when, and the result. Warnings so far: <strong>{warnCount ?? "…"}</strong> (3 = auto temp ban).</p>
+          <button disabled={busy} onClick={() => void loadHistory()}>Refresh history</button>
+          {historyRows.length === 0 ? (
+            <p className="muted">No recorded actions for this player yet.</p>
+          ) : (
+            <div style={{ overflowX: "auto", marginTop: 10 }}>
+              <table className="table">
+                <thead><tr><th>When</th><th>Admin</th><th>Action</th><th>Status</th><th>Detail</th></tr></thead>
+                <tbody>
+                  {historyRows.map((r, i) => (
+                    <tr key={i}>
+                      <td className="small">{r.at ? new Date(r.at).toLocaleString() : "—"}</td>
+                      <td>{r.who}</td>
+                      <td><code>{r.what}</code></td>
+                      <td>{r.status}</td>
+                      <td className="small">{r.detail}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          <h3 className="mt"><StickyNote size={17} /> Private Admin Notes</h3>
+          {notes.length === 0 ? <p className="muted small">No notes yet.</p> : (
+            <ul>
+              {notes.map((n, i) => (
+                <li key={i} className="small">{n.note} <span className="muted">— {n.who}, {n.at ? new Date(n.at).toLocaleString() : ""}</span></li>
+              ))}
+            </ul>
+          )}
+          <div className="field">
+            <label>Add note (private, admins only)</label>
+            <input value={noteText} onChange={(e) => setNoteText(e.target.value)} placeholder="Note about this player" maxLength={500} />
+          </div>
+          <button className="btn-primary" disabled={busy || !noteText.trim()} onClick={() => void addNote()}>Save note</button>
         </div>
       )}
       <ConfirmModal

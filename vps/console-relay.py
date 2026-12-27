@@ -242,7 +242,9 @@ UNSUPPORTED_ACTIONS = {"set_playtime", "set_kills", "set_clan"}
 # Actions that only make sense for an online player. The relay checks the
 # target's synced online flag first and fails fast with a clear message
 # instead of sending a command that silently does nothing.
-ONLINE_REQUIRED_ACTIONS = {"remove_item", "clear_inventory", "heal", "feed"}
+ONLINE_REQUIRED_ACTIONS = {"remove_item", "clear_inventory", "heal", "feed",
+                           "freeze", "unfreeze", "gamemode", "teleport",
+                           "potion_effect", "clear_effects", "jail", "unjail"}
 
 
 def target_online(target_uuid):
@@ -346,6 +348,66 @@ def action_to_command(action, target_name, details):
         return f"feed {target_name}"
     if action == "set_quest_points":
         return f"questadmin points {target_name} {amount}"
+
+    # --- Panel admin features (2026-12-27, Rocky order) ---
+    duration = str(details.get("duration", "")).strip()
+    if action in ("temp_ban", "temp_mute", "jail") and not re.fullmatch(r"\d+[smhdw]", duration):
+        return None
+    if action == "temp_ban":
+        # AdvancedBan: /tempban <player> <duration> [reason]
+        return f"tempban {target_name} {duration} {reason}".strip()
+    if action == "temp_mute":
+        return f"tempmute {target_name} {duration} {reason}".strip()
+    if action == "warn":
+        # AdvancedBan warn; the panel counts warnings in audit_log and
+        # queues a 1d temp_ban itself when the count reaches 3.
+        return f"warn {target_name} {reason}".strip()
+    if action == "jail":
+        # Essentials jail named "jail" (created at lobby spawn in
+        # plugins/Essentials/jail.yml): /jail <player> <jail> [time]
+        return f"jail {target_name} jail {duration}"
+    if action == "unjail":
+        return f"togglejail {target_name}"
+    if action == "gamemode":
+        mode = str(details.get("mode", "")).lower()
+        if mode not in ("survival", "creative", "adventure", "spectator"):
+            return None
+        return f"gamemode {mode} {target_name}"
+    if action == "teleport":
+        dest = str(details.get("destination", "spawn"))
+        if dest == "spawn":
+            # Essentials /spawn is disabled here (ChyrxSpawn owns spawn);
+            # teleport to the lobby spawn coords from Essentials spawn.yml.
+            return f"execute in minecraft:lobby run tp {target_name} 1725.5 79 -1194.5"
+        if not re.fullmatch(r"\.?[A-Za-z0-9_]{1,32}", dest):
+            return None
+        return f"tp {target_name} {dest}"
+    if action == "quest_reset":
+        return f"questadmin reset {target_name}"
+    if action == "rank_temp":
+        group = str(details.get("group", "")).lower()
+        if group not in ("vip", "legend", "master", "elite", "pro", "noob", "rookie", "contentcreator", "mod", "admin"):
+            return None
+        if not re.fullmatch(r"\d+[dwm]", duration):
+            return None
+        # LuckPerms temporary parent: expires on its own.
+        return f"lp user {target_name} parent addtemp {group} {duration}"
+    if action == "potion_effect":
+        effect = str(details.get("effect", "")).lower()
+        if effect not in ("night_vision", "speed", "strength", "regeneration",
+                          "invisibility", "jump_boost", "water_breathing",
+                          "fire_resistance", "resistance", "haste", "slow_falling"):
+            return None
+        try:
+            minutes = int(details.get("minutes", 5))
+            amplifier = int(details.get("amplifier", 0))
+        except (TypeError, ValueError):
+            return None
+        if not (1 <= minutes <= 10080 and 0 <= amplifier <= 10):
+            return None
+        return f"effect give {target_name} minecraft:{effect} {minutes * 60} {amplifier}"
+    if action == "clear_effects":
+        return f"effect clear {target_name}"
     return None
 
 
@@ -461,6 +523,117 @@ def process_console_commands():
                         "completed_at": datetime.now(timezone.utc).isoformat()})
 
 
+
+# ---------------------------------------------------------------- special actions
+# Actions that are not one console command: freeze/unfreeze (two attribute
+# commands), alt_check (reads Essentials userdata IPs), kit_reset (edits
+# Essentials userdata kit timestamps), remove_ender_item (vanilla data
+# command online, playerdata NBT edit offline).
+
+def _userdata_files():
+    folder = MC / "plugins" / "Essentials" / "userdata"
+    return list(folder.glob("*.yml")) if folder.exists() else []
+
+
+def _yaml_scalar(text, key):
+    m = re.search(rf"^{re.escape(key)}:\s*'?([^'\n]+)'?\s*$", text, re.M)
+    return m.group(1).strip() if m else None
+
+
+def alt_check(target_uuid, target_name):
+    """Accounts sharing the target's last IP (Essentials userdata)."""
+    target_ip = None
+    entries = []
+    for path in _userdata_files():
+        try:
+            text = path.read_text(errors="replace")
+        except OSError:
+            continue
+        name = _yaml_scalar(text, "last-account-name") or path.stem
+        ip = _yaml_scalar(text, "ip-address")
+        entries.append((path.stem.lower(), name, ip))
+        if path.stem.lower() == str(target_uuid).lower():
+            target_ip = ip
+    if not target_ip:
+        return f"No IP on record for {target_name} — alt check not possible."
+    alts = [name for uuid, name, ip in entries
+            if ip == target_ip and uuid != str(target_uuid).lower()]
+    if not alts:
+        return f"No other accounts found on {target_name}'s last IP."
+    return f"{len(alts)} account(s) share {target_name}'s last IP: {', '.join(sorted(alts))}"
+
+
+def kit_reset(target_uuid, target_name):
+    """Clear Essentials kit cooldown timestamps for one player."""
+    path = MC / "plugins" / "Essentials" / "userdata" / f"{target_uuid}.yml"
+    if not path.exists():
+        raise RuntimeError(f"no Essentials userdata for {target_name}")
+    text = path.read_text(errors="replace")
+    # timestamps.kits block: "  kits:" followed by deeper-indented lines.
+    new = re.sub(r"(?m)^  kits:\n(?:    .*\n?)*", "  kits: {}\n", text)
+    if new == text:
+        return f"{target_name} had no kit cooldowns recorded — nothing to reset."
+    backup = path.with_suffix(".yml.bak-kitreset")
+    backup.write_text(text)
+    path.write_text(new)
+    # Essentials caches userdata; reload so the cleared timestamps stick.
+    out = run_console_command("essentials reload")
+    return f"Kit cooldowns cleared for {target_name}. Essentials reload: {out or 'ok'}"
+
+
+def remove_ender_item(target_uuid, target_name, details):
+    """Remove one Ender Chest slot. Online: vanilla data command.
+    Offline: edit world/players/data/<uuid>.dat EnderItems NBT."""
+    try:
+        slot = int(details.get("slot"))
+    except (TypeError, ValueError):
+        raise RuntimeError("ender chest slot missing")
+    if not 0 <= slot <= 26:
+        raise RuntimeError(f"invalid ender chest slot {slot}")
+    if target_online(target_uuid):
+        out = run_console_command(
+            f"data remove entity {target_name} EnderItems[{{Slot:{slot}b}}]")
+        if "Removed" not in out and "removed" not in out.lower():
+            raise RuntimeError(f"ender chest remove not confirmed: {out or '(no output)'}")
+        return f"Removed Ender Chest slot {slot} from {target_name} (online). {out}"
+    dat = MC / "world" / "players" / "data" / f"{target_uuid}.dat"
+    if not dat.exists():
+        raise RuntimeError(f"no playerdata file for {target_name}")
+    import nbtlib
+    backup = dat.with_suffix(".dat.bak-ender")
+    backup.write_bytes(dat.read_bytes())
+    f = nbtlib.load(str(dat))
+    items = f.get("EnderItems", [])
+    kept = [i for i in items if int(i.get("Slot", -1)) != slot]
+    if len(kept) == len(items):
+        raise RuntimeError(f"Ender Chest slot {slot} is already empty for {target_name}")
+    f["EnderItems"] = nbtlib.List[nbtlib.Compound](kept)
+    f.save(str(dat))
+    return f"Removed Ender Chest slot {slot} from {target_name} (offline playerdata edit)."
+
+
+SPECIAL_ACTIONS = {"freeze", "unfreeze", "alt_check", "kit_reset", "remove_ender_item"}
+
+
+def run_special_action(action, target_uuid, target_name, details):
+    if action == "freeze":
+        # Vanilla attributes: no walking, no jumping. Restored by unfreeze.
+        run_console_command(f"attribute {target_name} minecraft:movement_speed base set 0")
+        out = run_console_command(f"attribute {target_name} minecraft:jump_strength base set 0")
+        return f"{target_name} frozen (movement + jump disabled). {out}".strip()
+    if action == "unfreeze":
+        run_console_command(f"attribute {target_name} minecraft:movement_speed base set 0.1")
+        out = run_console_command(f"attribute {target_name} minecraft:jump_strength base set 0.42")
+        return f"{target_name} unfrozen. {out}".strip()
+    if action == "alt_check":
+        return alt_check(target_uuid, target_name)
+    if action == "kit_reset":
+        return kit_reset(target_uuid, target_name)
+    if action == "remove_ender_item":
+        return remove_ender_item(target_uuid, target_name, details)
+    raise RuntimeError(f"unknown special action {action}")
+
+
 def process_admin_actions():
     for row in poll_table("admin_actions"):
         rid = row["id"]
@@ -484,6 +657,17 @@ def process_admin_actions():
             except Exception as exc:  # noqa: BLE001
                 update_row("admin_actions", rid,
                            {"status": "failed", "result": f"error: {exc}"})
+            continue
+        if action in SPECIAL_ACTIONS:
+            try:
+                if action in ONLINE_REQUIRED_ACTIONS and target_online(row.get("target_uuid")) is False:
+                    raise RuntimeError(f"player must be online for {action} — {target} is offline")
+                result = run_special_action(action, row.get("target_uuid"), target, details)
+                log(f"admin_actions #{rid}: {action} -> {result!r}")
+                update_row("admin_actions", rid, {"status": "done", "result": result})
+            except Exception as exc:  # noqa: BLE001
+                log(f"admin_actions #{rid}: {action} failed: {exc}")
+                update_row("admin_actions", rid, {"status": "failed", "result": f"error: {exc}"})
             continue
         command = action_to_command(action, target, details)
         log(f"admin_actions #{rid}: {action} -> {command!r}")

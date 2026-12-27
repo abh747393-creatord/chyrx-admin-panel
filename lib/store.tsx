@@ -351,11 +351,11 @@ function toRelayAction(
 ): { action: string; details: Record<string, unknown> } {
   switch (action) {
     case "set_balance":
-      return { action: "balance_set", details: { amount: details.value } };
+      return { action: "balance_set", details: { amount: details.value, reason: details.reason } };
     case "give_balance":
-      return { action: "balance_give", details: { amount: details.value } };
+      return { action: "balance_give", details: { amount: details.value, reason: details.reason } };
     case "take_balance":
-      return { action: "balance_take", details: { amount: details.value } };
+      return { action: "balance_take", details: { amount: details.value, reason: details.reason } };
     case "set_rank":
       return { action: "rank_set", details: { group: details.value } };
     case "set_quest_points":
@@ -363,7 +363,7 @@ function toRelayAction(
     case "toggle_op":
       return { action: details.value ? "op" : "deop", details: {} };
     case "give_item":
-      return { action: "give_item", details: { item: details.itemId, count: details.count } };
+      return { action: "give_item", details: { item: details.itemId, count: details.count, message: details.message } };
     case "remove_item":
       return { action: "remove_item", details: { item: details.itemId, count: details.count } };
     case "clear_inventory":
@@ -372,6 +372,25 @@ function toRelayAction(
       return { action: "heal", details: {} };
     case "feed":
       return { action: "feed", details: {} };
+    case "temp_ban":
+    case "temp_mute":
+    case "warn":
+    case "freeze":
+    case "unfreeze":
+    case "jail":
+    case "unjail":
+    case "teleport":
+    case "gamemode":
+    case "kit_reset":
+    case "quest_reset":
+    case "remove_ender_item":
+    case "rank_temp":
+    case "potion_effect":
+    case "clear_effects":
+    case "alt_check":
+      // Relay action names match the panel names; details pass through
+      // (duration/reason/mode/effect/… — the relay validates them).
+      return { action, details };
     default:
       // kick, ban, unban, mute, unmute already match; set_playtime,
       // set_kills, set_clan pass through and the relay marks them failed
@@ -864,7 +883,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
             target_uuid: target.uuid,
             target_name: target.name,
             action: relay.action,
-            details: relay.details,
+            details: { ...relay.details, issued_by_name: user.name },
             issued_by: user.id,
             status: "queued",
           })
