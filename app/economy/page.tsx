@@ -11,6 +11,7 @@ import { useAuth } from "@/lib/auth";
 import { useData } from "@/lib/store";
 import { formatBalance, isAdminRole } from "@/lib/types";
 import { getSupabase } from "@/lib/supabase";
+import { stackSizeOf } from "@/lib/shop-stack-sizes";
 
 const PAGE_SIZE = 10;
 
@@ -68,14 +69,19 @@ function NightMarketCard() {
   useEffect(() => {
     const sb = getSupabase();
     if (!sb) return;
-    void sb.from("shop_items").select("material,file,sell_price").limit(3000)
+    void sb.from("shop_items").select("id,material,file,sell_price").limit(3000)
       .then(({ data }) => {
         const seen = new Map<string, PickerItem>();
-        for (const row of (data ?? []) as { material: string | null; file: string; sell_price: number | null }[]) {
+        for (const row of (data ?? []) as { id: string; material: string | null; file: string; sell_price: number | null }[]) {
           const material = (row.material ?? "").trim().toUpperCase();
           if (!/^[A-Z0-9_]+$/.test(material) || seen.has(material)) continue;
           const category = row.file.replace(/\.yml$/i, "").split("/").pop() ?? "Shop";
-          seen.set(material, { material, category, sellPrice: row.sell_price });
+          // Shop sell_price is for the whole bundle (stack-size, e.g. x4);
+          // Night Market price is per single item, so show per-item price.
+          const perItem = row.sell_price !== null && row.sell_price >= 0
+            ? row.sell_price / stackSizeOf(row.id)
+            : row.sell_price;
+          seen.set(material, { material, category, sellPrice: perItem });
         }
         if (seen.size > 0) {
           setPicker(Array.from(seen.values()).sort((a, b) => a.material.localeCompare(b.material)));
@@ -211,7 +217,7 @@ function NightMarketCard() {
               <PickerIcon material={entry.material} />
               <span className="small" style={{ lineHeight: 1.25 }}>{prettyItem(entry.material)}</span>
               {entry.sellPrice !== null && entry.sellPrice >= 0 ? (
-                <span className="muted small">Shop sell ${entry.sellPrice.toFixed(2)}</span>
+                <span className="muted small">Shop sell ${entry.sellPrice.toFixed(2)} each</span>
               ) : null}
             </button>
           );
