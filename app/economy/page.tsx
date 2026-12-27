@@ -51,13 +51,16 @@ function PickerIcon({ material }: { material: string }) {
 
 function NightMarketCard() {
   const { user } = useAuth();
-  const { submitNightMarket, submitNightMarketRandom } = useData();
+  const { submitNightMarket, submitNightMarketRandom, submitNightMarketTime } = useData();
   const [current, setCurrent] = useState<{ item: string; price: number }>({ item: "DEEPSLATE", price: 2 });
   const [item, setItem] = useState("DEEPSLATE");
   const [price, setPrice] = useState("2");
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const [randomizing, setRandomizing] = useState(false);
+  const [startHour, setStartHour] = useState("0");
+  const [endHour, setEndHour] = useState("24");
+  const [savingTime, setSavingTime] = useState(false);
   const [picker, setPicker] = useState<PickerItem[]>([]);
   const [pickerQuery, setPickerQuery] = useState("");
   const [pickerCategory, setPickerCategory] = useState("all");
@@ -139,6 +142,23 @@ function NightMarketCard() {
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not queue the random change.");
     } finally { setRandomizing(false); }
+  }
+
+  async function saveTime() {
+    if (!user) return;
+    const start = Number(startHour);
+    const end = Number(endHour);
+    if (!Number.isInteger(start) || !Number.isInteger(end) ||
+        start < 0 || start > 23 || end < 1 || end > 24 || start === end) {
+      setError("Open hours: start 0-23, end 1-24, and different. Use 0 and 24 for always open.");
+      return;
+    }
+    setError(""); setSavingTime(true);
+    try {
+      await submitNightMarketTime(user, start, end);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not queue the hours change.");
+    } finally { setSavingTime(false); }
   }
 
   return (
@@ -226,6 +246,21 @@ function NightMarketCard() {
           title="Pick a random common item at a random price (capped)">
           {randomizing ? "Randomizing…" : "🎲 Random"}
         </button>
+      </div>
+      <div className="toolbar" style={{ marginBottom: 10 }}>
+        <span className="small">Open hours (PKT):</span>
+        <input type="number" min="0" max="23" step="1" value={startHour}
+          onChange={(e) => setStartHour(e.target.value)} aria-label="Night Market start hour"
+          style={{ width: 80 }} />
+        <span className="small">:00 to</span>
+        <input type="number" min="1" max="24" step="1" value={endHour}
+          onChange={(e) => setEndHour(e.target.value)} aria-label="Night Market end hour"
+          style={{ width: 80 }} />
+        <span className="small">:00</span>
+        <button type="button" onClick={() => void saveTime()} disabled={savingTime}>
+          {savingTime ? "Saving…" : "Save Hours"}
+        </button>
+        <span className="muted small">0 to 24 = always open. Example: 20 to 2 = 8 PM to 2 AM.</span>
       </div>
       {error ? <p className="small" style={{ color: "var(--red, #e5484d)", margin: "0 0 10px" }}>{error}</p> : null}
       <p className="muted small" style={{ margin: 0 }}>
