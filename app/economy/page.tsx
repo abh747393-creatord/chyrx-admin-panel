@@ -51,12 +51,13 @@ function PickerIcon({ material }: { material: string }) {
 
 function NightMarketCard() {
   const { user } = useAuth();
-  const { submitNightMarket } = useData();
+  const { submitNightMarket, submitNightMarketRandom } = useData();
   const [current, setCurrent] = useState<{ item: string; price: number }>({ item: "DEEPSLATE", price: 2 });
   const [item, setItem] = useState("DEEPSLATE");
   const [price, setPrice] = useState("2");
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
+  const [randomizing, setRandomizing] = useState(false);
   const [picker, setPicker] = useState<PickerItem[]>([]);
   const [pickerQuery, setPickerQuery] = useState("");
   const [pickerCategory, setPickerCategory] = useState("all");
@@ -98,7 +99,7 @@ function NightMarketCard() {
     const sb = getSupabase();
     if (!sb) return;
     void sb.from("admin_actions").select("details,status,created_at")
-      .eq("action", "nightmarket_set").eq("status", "done")
+      .in("action", ["nightmarket_set", "nightmarket_random"]).eq("status", "done")
       .order("created_at", { ascending: false }).limit(1)
       .then(({ data }) => {
         const d = (data?.[0]?.details ?? null) as { item?: string; price?: number } | null;
@@ -130,6 +131,16 @@ function NightMarketCard() {
     } finally { setSaving(false); }
   }
 
+  async function randomize() {
+    if (!user) return;
+    setError(""); setRandomizing(true);
+    try {
+      await submitNightMarketRandom(user);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not queue the random change.");
+    } finally { setRandomizing(false); }
+  }
+
   return (
     <section className="card" style={{ marginBottom: 16 }}>
       <div className="card-head">
@@ -137,6 +148,8 @@ function NightMarketCard() {
           <h2>Night Market</h2>
           <p className="muted small" style={{ margin: 0 }}>
             Players sell this item to the Night Merchant NPC in the lobby. No per-player limit.
+            The item also rotates automatically every 2 hours to a random common item at a
+            random price (capped at $25).
             Currently: <strong>{current.item}</strong> at <strong>${current.price}</strong> each.
           </p>
         </div>
@@ -209,6 +222,10 @@ function NightMarketCard() {
         <button type="button" onClick={() => void save()} disabled={saving}>
           {saving ? "Saving…" : "Save"}
         </button>
+        <button type="button" onClick={() => void randomize()} disabled={randomizing}
+          title="Pick a random common item at a random price (capped)">
+          {randomizing ? "Randomizing…" : "🎲 Random"}
+        </button>
       </div>
       {error ? <p className="small" style={{ color: "var(--red, #e5484d)", margin: "0 0 10px" }}>{error}</p> : null}
       <p className="muted small" style={{ margin: 0 }}>
@@ -216,7 +233,8 @@ function NightMarketCard() {
         Any Minecraft item works — if it is not in the grid, type the exact item ID. An unknown item is
         rejected by the server and nothing changes. You can also use the in-game command
         (OP/admin only): <code>/nightmarket set &lt;item&gt; &lt;price&gt;</code> — for example{" "}
-        <code>/nightmarket set DEEPSLATE 2</code>
+        <code>/nightmarket set DEEPSLATE 2</code>, or <code>/nightmarket random</code> for a
+        random item and price right now.
       </p>
     </section>
   );

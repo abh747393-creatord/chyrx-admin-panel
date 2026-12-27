@@ -396,6 +396,10 @@ def action_to_command(action, target_name, details):
         if not (0 < nm_price <= 1000000000):
             return None
         return f"nightmarket set {item} {nm_price:g}"
+    if action == "nightmarket_random":
+        # Random item + price (Rocky order 2026-12-27). No details needed;
+        # the plugin picks from its common-item pool with a price cap.
+        return "nightmarket random"
     if action == "quest_reset":
         return f"questadmin reset {target_name}"
     if action == "rank_temp":
@@ -733,9 +737,24 @@ def process_admin_actions():
                         result = f"{result}\nMessage sent to {target}: {message}"
                     else:
                         result = f"{result}\nMessage NOT sent — the give could not be confirmed from its output."
-                update_row("admin_actions", rid,
-                           {"status": "done",
-                            "result": result})
+                done = {"status": "done", "result": result}
+                if action == "nightmarket_random":
+                    # Record what the plugin picked (it saves item/price to
+                    # its config) so the panel's "Currently" line is real.
+                    try:
+                        cfg = (MC / "plugins" / "ChyrxNightMarket"
+                               / "config.yml").read_text(errors="replace")
+                        nm_item = _yaml_scalar(cfg, "item")
+                        nm_price = _yaml_scalar(cfg, "price")
+                        if nm_item and nm_price:
+                            done["details"] = {
+                                **details, "item": nm_item,
+                                "price": float(nm_price)}
+                            done["result"] = (f"Night Market random: {nm_item} "
+                                              f"at ${float(nm_price):g} each")
+                    except Exception:
+                        pass
+                update_row("admin_actions", rid, done)
         except Exception as exc:  # noqa: BLE001
             update_row("admin_actions", rid,
                        {"status": "failed", "result": f"error: {exc}"})
