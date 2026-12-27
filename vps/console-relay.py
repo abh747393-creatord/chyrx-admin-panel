@@ -382,6 +382,20 @@ def action_to_command(action, target_name, details):
         if not re.fullmatch(r"\.?[A-Za-z0-9_]{1,32}", dest):
             return None
         return f"tp {target_name} {dest}"
+    if action == "nightmarket_set":
+        # Night Market (Rocky order 2026-12-27): website controls the item
+        # + price. Validate strictly; the plugin itself rejects unknown
+        # item names, so a bad name changes nothing on the server.
+        item = str(details.get("item", "")).strip().upper()
+        if not re.fullmatch(r"[A-Z0-9_]{1,64}", item):
+            return None
+        try:
+            nm_price = float(details.get("price"))
+        except (TypeError, ValueError):
+            return None
+        if not (0 < nm_price <= 1000000000):
+            return None
+        return f"nightmarket set {item} {nm_price:g}"
     if action == "quest_reset":
         return f"questadmin reset {target_name}"
     if action == "rank_temp":

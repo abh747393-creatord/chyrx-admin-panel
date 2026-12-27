@@ -66,6 +66,9 @@ interface StoreCtx {
    * server_* admin_action for the relay (systemctl) — never a typed
    * console command, so the `stop`/`restart` blocklist is not bypassed. */
   submitServerAction: (user: SessionUser, action: ServerActionType) => Promise<void>;
+  /** Admin-only: set the Night Market item + price via a nightmarket_set
+   * admin_action for the relay (console: nightmarket set <ITEM> <price>). */
+  submitNightMarket: (user: SessionUser, item: string, price: number) => Promise<void>;
   consoleHistory: ConsoleEntry[];
 }
 
@@ -1110,9 +1113,35 @@ export function DataProvider({ children }: { children: ReactNode }) {
     [],
   );
 
+  const submitNightMarket = useCallback(
+    async (user: SessionUser, item: string, price: number) => {
+      const sb = getSupabase();
+      if (!sb) {
+        showToast("Demo mode — Night Market controls do nothing here.", "warn");
+        return;
+      }
+      const { data: inserted, error } = await sb
+        .from("admin_actions")
+        .insert({
+          target_uuid: "server",
+          target_name: "server",
+          action: "nightmarket_set",
+          details: { item, price, issued_by_name: user.name },
+          issued_by: user.id,
+          status: "queued",
+        })
+        .select("id")
+        .single();
+      if (error || !inserted) throw new Error(error?.message ?? "insert failed");
+      showToast(`Queued: Night Market ${item} at $${price} — the VPS relay will apply it.`, "success");
+      void pollAdminActionResult((inserted as { id: string }).id, "nightmarket_set", "Night Market");
+    },
+    [],
+  );
+
   const value = useMemo<StoreCtx>(
-    () => ({ data, loading, refresh: load, submitAdminAction, sendConsoleCommand, setPanelRole, createAdminAccount, submitServerAction, consoleHistory }),
-    [data, loading, load, submitAdminAction, sendConsoleCommand, setPanelRole, createAdminAccount, submitServerAction, consoleHistory],
+    () => ({ data, loading, refresh: load, submitAdminAction, sendConsoleCommand, setPanelRole, createAdminAccount, submitServerAction, submitNightMarket, consoleHistory }),
+    [data, loading, load, submitAdminAction, sendConsoleCommand, setPanelRole, createAdminAccount, submitServerAction, submitNightMarket, consoleHistory],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

@@ -10,8 +10,102 @@ import { EmptyState, OnlineDot, PageHead, PlayerAvatar, RankBadge, RequireAuth, 
 import { useAuth } from "@/lib/auth";
 import { useData } from "@/lib/store";
 import { formatBalance, isAdminRole } from "@/lib/types";
+import { getSupabase } from "@/lib/supabase";
 
 const PAGE_SIZE = 10;
+
+const NIGHT_MARKET_ITEMS = [
+  "DEEPSLATE","COBBLESTONE","STONE","DIRT","SAND","GRAVEL","OAK_LOG","SPRUCE_LOG",
+  "BIRCH_LOG","IRON_INGOT","GOLD_INGOT","COPPER_INGOT","DIAMOND","EMERALD",
+  "NETHERITE_INGOT","COAL","REDSTONE","LAPIS_LAZULI","QUARTZ","AMETHYST_SHARD",
+  "OBSIDIAN","NETHERRACK","SOUL_SAND","GLOWSTONE_DUST","BLAZE_ROD","ENDER_PEARL",
+  "STRING","BONE","ROTTEN_FLESH","GUNPOWDER","SLIME_BALL","WHEAT","CARROT",
+  "POTATO","SUGAR_CANE","BAMBOO","KELP","COCOA_BEANS","HONEYCOMB","LEATHER",
+  "FEATHER","EGG","MILK_BUCKET","APPLE","GOLDEN_CARROT","EXPERIENCE_BOTTLE",
+];
+
+function NightMarketCard() {
+  const { user } = useAuth();
+  const { submitNightMarket } = useData();
+  const [current, setCurrent] = useState<{ item: string; price: number }>({ item: "DEEPSLATE", price: 2 });
+  const [item, setItem] = useState("DEEPSLATE");
+  const [price, setPrice] = useState("2");
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    const sb = getSupabase();
+    if (!sb) return;
+    void sb.from("admin_actions").select("details,status,created_at")
+      .eq("action", "nightmarket_set").eq("status", "done")
+      .order("created_at", { ascending: false }).limit(1)
+      .then(({ data }) => {
+        const d = (data?.[0]?.details ?? null) as { item?: string; price?: number } | null;
+        if (d?.item && typeof d.price === "number") {
+          setCurrent({ item: d.item, price: d.price });
+          setItem(d.item); setPrice(String(d.price));
+        }
+      });
+  }, []);
+
+  async function save() {
+    if (!user) return;
+    const normalized = item.trim().toUpperCase().replace(/\s+/g, "_");
+    const value = Number(price);
+    if (!/^[A-Z0-9_]+$/.test(normalized)) {
+      setError("Invalid item name. Use a Minecraft item ID like DEEPSLATE or IRON_INGOT.");
+      return;
+    }
+    if (!Number.isFinite(value) || value <= 0) {
+      setError("Price must be a number above zero.");
+      return;
+    }
+    setError(""); setSaving(true);
+    try {
+      await submitNightMarket(user, normalized, value);
+      setCurrent({ item: normalized, price: value });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not queue the change.");
+    } finally { setSaving(false); }
+  }
+
+  return (
+    <section className="card" style={{ marginBottom: 16 }}>
+      <div className="card-head">
+        <div>
+          <h2>Night Market</h2>
+          <p className="muted small" style={{ margin: 0 }}>
+            Players sell this item to the Night Merchant NPC in the lobby. No per-player limit.
+            Currently: <strong>{current.item}</strong> at <strong>${current.price}</strong> each.
+          </p>
+        </div>
+      </div>
+      <div className="toolbar" style={{ marginBottom: 10 }}>
+        <div className="search-box">
+          <Search size={16} />
+          <input list="night-market-items" placeholder="Item ID, e.g. DEEPSLATE" value={item}
+            onChange={(e) => setItem(e.target.value)} aria-label="Night Market item" />
+          <datalist id="night-market-items">
+            {NIGHT_MARKET_ITEMS.map((name) => <option key={name} value={name} />)}
+          </datalist>
+        </div>
+        <input type="number" min="0.01" step="0.01" placeholder="Price ($)" value={price}
+          onChange={(e) => setPrice(e.target.value)} aria-label="Night Market price"
+          style={{ width: 130 }} />
+        <button type="button" onClick={() => void save()} disabled={saving}>
+          {saving ? "Saving…" : "Save"}
+        </button>
+      </div>
+      {error ? <p className="small" style={{ color: "var(--red, #e5484d)", margin: "0 0 10px" }}>{error}</p> : null}
+      <p className="muted small" style={{ margin: 0 }}>
+        Any Minecraft item works — search the list or type the exact item ID. An unknown item is
+        rejected by the server and nothing changes. You can also use the in-game command
+        (OP/admin only): <code>/nightmarket set &lt;item&gt; &lt;price&gt;</code> — for example{" "}
+        <code>/nightmarket set DEEPSLATE 2</code>
+      </p>
+    </section>
+  );
+}
 
 export default function EconomyPage() {
   const { data, loading } = useData();
@@ -57,6 +151,8 @@ export default function EconomyPage() {
             <StatCard icon={<Crown size={20} />} tone="violet" value={richest?.name ?? "—"} label="Richest Player" sub={richest ? formatBalance(richest.balance) : "No players yet"} status={richest?.online ? "online" : "neutral"} />
             <StatCard icon={<Users size={20} />} tone="cyan" value={players.length} label="Total Players" sub={`${players.filter((player) => player.online).length} online now`} status={data.server.online ? "online" : "offline"} />
           </div>
+
+          {isAdmin ? <NightMarketCard /> : null}
 
           <section className="card">
             <div className="card-head">
