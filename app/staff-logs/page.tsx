@@ -47,7 +47,7 @@ function categoryOf(action: string): string {
   if (a.startsWith("money") || a.includes("balance")) return "Money";
   if (a === "creative_take") return "Creative";
   if (a.includes("item") || a === "kit" || a === "clear_inventory") return "Items";
-  if (["kick", "ban", "unban", "mute", "unmute"].includes(a)) return "Punishment";
+  if (["kick", "ban", "unban", "mute", "unmute", "warn", "unwarn", "jail", "unjail", "freeze", "unfreeze"].includes(a)) return "Punishment";
   if (a.includes("teleport")) return "Teleport";
   if (a.includes("gamemode")) return "Gamemode";
   if (a === "op" || a === "deop" || a.includes("rank")) return "Rank & OP";
@@ -113,7 +113,12 @@ export default function StaffLogsPage() {
     try {
       const [auditRes, actionsRes, consoleRes, profilesRes] = await Promise.all([
         sb.from("audit_log").select("id, action, details, created_at")
-          .eq("action", "staff_log").order("created_at", { ascending: false }).limit(500),
+          .eq("action", "staff_log")
+          // Item pickup/drop spam (thousands of rows) buried real staff
+          // actions like bans, teleports and owner actions — exclude it
+          // server-side so the latest rows are actual staff actions.
+          .not("details->>action", "in", '("item_pickup","item_drop")')
+          .order("created_at", { ascending: false }).limit(1000),
         sb.from("admin_actions").select("id, target_name, action, details, issued_by, status, created_at")
           .order("created_at", { ascending: false }).limit(200),
         sb.from("console_commands").select("id, command, issued_by_name, status, created_at")
