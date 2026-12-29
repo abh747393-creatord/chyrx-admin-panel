@@ -73,6 +73,10 @@ interface StoreCtx {
   submitNightMarketRandom: (user: SessionUser) => Promise<void>;
   /** Admin-only: Night Market open hours via nightmarket_time. */
   submitNightMarketTime: (user: SessionUser, startHour: number, endHour: number) => Promise<void>;
+  /** Admin-only: Night Merchant on/off via nightmarket_toggle
+   * (console: nightmarket on|off). Off removes the NPC and closes
+   * selling; the state is saved in the plugin config. */
+  submitNightMarketToggle: (user: SessionUser, enabled: boolean) => Promise<void>;
   consoleHistory: ConsoleEntry[];
 }
 
@@ -1195,9 +1199,35 @@ export function DataProvider({ children }: { children: ReactNode }) {
     [],
   );
 
+  const submitNightMarketToggle = useCallback(
+    async (user: SessionUser, enabled: boolean) => {
+      const sb = getSupabase();
+      if (!sb) {
+        showToast("Demo mode — Night Market controls do nothing here.", "warn");
+        return;
+      }
+      const { data: inserted, error } = await sb
+        .from("admin_actions")
+        .insert({
+          target_uuid: "server",
+          target_name: "server",
+          action: "nightmarket_toggle",
+          details: { enabled, issued_by_name: user.name },
+          issued_by: user.id,
+          status: "queued",
+        })
+        .select("id")
+        .single();
+      if (error || !inserted) throw new Error(error?.message ?? "insert failed");
+      showToast(`Queued: Night Merchant ${enabled ? "ON" : "OFF"} — the VPS relay will apply it.`, "success");
+      void pollAdminActionResult((inserted as { id: string }).id, "nightmarket_toggle", "Night Merchant");
+    },
+    [],
+  );
+
   const value = useMemo<StoreCtx>(
-    () => ({ data, loading, refresh: load, submitAdminAction, sendConsoleCommand, setPanelRole, createAdminAccount, submitServerAction, submitNightMarket, submitNightMarketRandom, submitNightMarketTime, consoleHistory }),
-    [data, loading, load, submitAdminAction, sendConsoleCommand, setPanelRole, createAdminAccount, submitServerAction, submitNightMarket, submitNightMarketRandom, submitNightMarketTime, consoleHistory],
+    () => ({ data, loading, refresh: load, submitAdminAction, sendConsoleCommand, setPanelRole, createAdminAccount, submitServerAction, submitNightMarket, submitNightMarketRandom, submitNightMarketTime, submitNightMarketToggle, consoleHistory }),
+    [data, loading, load, submitAdminAction, sendConsoleCommand, setPanelRole, createAdminAccount, submitServerAction, submitNightMarket, submitNightMarketRandom, submitNightMarketTime, submitNightMarketToggle, consoleHistory],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

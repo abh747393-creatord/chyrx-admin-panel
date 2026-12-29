@@ -69,6 +69,7 @@ import json
 import os
 import re
 import subprocess
+import threading
 import time
 import urllib.parse
 import urllib.request
@@ -410,6 +411,11 @@ def action_to_command(action, target_name, details):
         # Random item + price (Rocky order 2026-12-27). No details needed;
         # the plugin picks from its common-item pool with a price cap.
         return "nightmarket random"
+    if action == "nightmarket_toggle":
+        # Merchant on/off (Rocky order 2026-12-29): website toggle.
+        # Off removes the NPC + hologram and closes selling; the plugin
+        # saves the state in its config so it survives restarts.
+        return "nightmarket on" if details.get("enabled") else "nightmarket off"
     if action == "quest_reset":
         return f"questadmin reset {target_name}"
     if action == "rank_temp":
@@ -640,7 +646,149 @@ def remove_ender_item(target_uuid, target_name, details):
     return f"Removed Ender Chest slot {slot} from {target_name} (offline playerdata edit)."
 
 
-SPECIAL_ACTIONS = {"freeze", "unfreeze", "alt_check", "kit_reset", "remove_ender_item"}
+SPECIAL_ACTIONS = {"freeze", "unfreeze", "alt_check", "kit_reset", "remove_ender_item",
+                   "jail", "unjail"}
+
+
+def _restore_movement(target_name):
+    # Freeze zeroes these; every release path must put them back or the
+    # player stays unable to jump (ChyrX stuck 2026-12-27).
+    run_console_command(f"attribute {target_name} minecraft:movement_speed base set 0.1")
+    run_console_command(f"attribute {target_name} minecraft:jump_strength base set 0.42")
+
+
+def _is_jailed(target_uuid):
+    """Essentials userdata jailed flag, or None when unknown."""
+    if not target_uuid:
+        return None
+    path = MC / "plugins" / "Essentials" / "userdata" / f"{target_uuid}.yml"
+    try:
+        text = path.read_text(errors="ignore")
+    except OSError:
+        return None
+    val = _yaml_scalar(text, "jailed")
+    if val is None:
+        return None
+    return val.lower() == "true"
+
+
+# --- Jail cell + countdown hologram (Rocky order 2026-12-27) ---
+# Obsidian cell in a lobby corner (1656..1664, 77..83, -1284..-1276),
+# Essentials jail "jail" points inside it. The relay owns the countdown
+# text display in front of the bars; Essentials owns jail state, auto
+# release at expiry (teleport-when-freed: spawn -> lobby spawn).
+JAIL_TIMER_STATE = MC / "admin-panel" / "jail-timers.json"
+JAIL_HOLO_POS = "1662.5 81.2 -1279.5"
+
+
+def _duration_seconds(duration):
+    mult = {"s": 1, "m": 60, "h": 3600, "d": 86400, "w": 604800}
+    return int(duration[:-1]) * mult[duration[-1]]
+
+
+def _jail_tag(target_name):
+    return "jt_" + re.sub(r"[^A-Za-z0-9_]", "_", target_name)
+
+
+def _jail_state_load():
+    try:
+        return json.loads(JAIL_TIMER_STATE.read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def _jail_state_save(state):
+    try:
+        JAIL_TIMER_STATE.parent.mkdir(parents=True, exist_ok=True)
+        JAIL_TIMER_STATE.write_text(json.dumps(state))
+    except OSError as exc:
+        log(f"jail timer state save failed: {exc}")
+
+
+def _jail_holo_text(remaining, target_name=""):
+    remaining = max(0, int(remaining))
+    if remaining >= 3600:
+        label = f"{remaining // 3600}:{(remaining % 3600) // 60:02d}:{remaining % 60:02d}"
+    else:
+        label = f"{remaining // 60:02d}:{remaining % 60:02d}"
+    # Paper 26.3 text displays take a component compound, NOT a JSON
+    # string: text:'{"text":...}' renders the raw JSON on screen
+    # (Rocky screenshot 2026-12-27). Return SNBT compound form.
+    # Three lines (Rocky order 2026-12-27): timer / player name /
+    # "You did a crime". The newline must reach the server as the
+    # two characters \n inside the SNBT string, but screen stuff
+    # interprets backslash escapes, so the command carries \\n
+    # (screen turns \\ into \, SNBT turns \n into a newline).
+    # Verified by entity data get 2026-12-27.
+    name = re.sub(r'["\\]', "", target_name or "")
+    return ('{text:"Jail time left: ' + label + '",'
+            'color:"red",bold:true,extra:['
+            '{text:"\\\\n' + name + '",color:"white",bold:false},'
+            '{text:"\\\\nYou did a crime",color:"yellow",bold:false}]}')
+
+
+def _jail_holo_dedupe(target_name):
+    """Keep exactly one timer hologram per jailed player.
+
+    Tag one keeper, kill the rest with the player's tag, untag keeper.
+    Duplicates overlapped on screen 2026-12-27 (two entities found).
+    """
+    tag = _jail_tag(target_name)
+    keep = tag + "_keep"
+    send_to_console(
+        f"execute in minecraft:lobby run tag @e[tag={tag},limit=1] add {keep}")
+    send_to_console(
+        f"execute in minecraft:lobby run minecraft:kill @e[tag={tag},tag=!{keep}]")
+    send_to_console(
+        f"execute in minecraft:lobby run tag @e[tag={keep}] remove {keep}")
+
+
+def _jail_holo_spawn(target_name, remaining):
+    tag = _jail_tag(target_name)
+    send_to_console(
+        f"execute in minecraft:lobby run minecraft:kill @e[tag={tag}]")
+    text = _jail_holo_text(remaining, target_name)
+    send_to_console(
+        "execute in minecraft:lobby run summon minecraft:text_display "
+        f"{JAIL_HOLO_POS} {{Tags:[\"nexora_jail_timer\",\"{tag}\"],"
+        f"billboard:\"center\",background:0,text:{text}}}")
+
+
+def _jail_holo_kill(target_name):
+    send_to_console(
+        f"execute in minecraft:lobby run minecraft:kill @e[tag={_jail_tag(target_name)}]")
+
+
+def jail_timer_loop():
+    """Every second: update countdown holograms, clean up finished ones."""
+    while True:
+        try:
+            state = _jail_state_load()
+            changed = False
+            for uuid, entry in list(state.items()):
+                remaining = entry.get("end", 0) - time.time()
+                # Essentials auto-releases at expiry; also stop the timer
+                # if the player was freed some other way (in-game unjail).
+                if remaining <= 0 or _is_jailed(uuid) is False:
+                    _jail_holo_kill(entry.get("name", ""))
+                    del state[uuid]
+                    changed = True
+                    continue
+                # Dedupe every ~10s so a duplicate can never sit
+                # overlapped on screen; text updates every second on
+                # the single surviving entity.
+                if int(time.time()) % 10 == 0:
+                    _jail_holo_dedupe(entry.get("name", ""))
+                text = _jail_holo_text(remaining, entry.get("name", ""))
+                send_to_console(
+                    "execute in minecraft:lobby run data modify entity "
+                    f"@e[tag={_jail_tag(entry.get('name', ''))},limit=1] "
+                    f"text set value {text}")
+            if changed:
+                _jail_state_save(state)
+        except Exception as exc:  # noqa: BLE001
+            log(f"jail timer loop error: {exc}")
+        time.sleep(1)
 
 
 def run_special_action(action, target_uuid, target_name, details):
@@ -650,9 +798,43 @@ def run_special_action(action, target_uuid, target_name, details):
         out = run_console_command(f"attribute {target_name} minecraft:jump_strength base set 0")
         return f"{target_name} frozen (movement + jump disabled). {out}".strip()
     if action == "unfreeze":
-        run_console_command(f"attribute {target_name} minecraft:movement_speed base set 0.1")
-        out = run_console_command(f"attribute {target_name} minecraft:jump_strength base set 0.42")
-        return f"{target_name} unfrozen. {out}".strip()
+        _restore_movement(target_name)
+        return f"{target_name} unfrozen (movement + jump restored)."
+    if action == "jail":
+        # Essentials /jail <player> <jail> [time]; jail named "jail" is the
+        # obsidian cell in the lobby corner. Only jail when not already
+        # jailed, so a double click cannot toggle the player back out.
+        duration = str(details.get("duration", "")).strip()
+        if not re.fullmatch(r"\d+[smhdw]", duration):
+            raise RuntimeError("invalid jail duration")
+        if _is_jailed(target_uuid):
+            return f"{target_name} is already jailed."
+        out = run_console_command(f"jail {target_name} jail {duration}")
+        seconds = _duration_seconds(duration)
+        state = _jail_state_load()
+        state[target_uuid or target_name] = {
+            "name": target_name, "end": time.time() + seconds}
+        _jail_state_save(state)
+        _jail_holo_spawn(target_name, seconds)
+        return f"{target_name} jailed for {duration} in the lobby jail cell. {out}".strip()
+    if action == "unjail":
+        # togglejail flips state, so only run it when actually jailed —
+        # otherwise "unjail" would jail the player (2026-12-27 confusion).
+        # Always restore movement/jump in case freeze was also applied.
+        was_jailed = _is_jailed(target_uuid)
+        if was_jailed:
+            run_console_command(f"togglejail {target_name}")
+            # Release at lobby spawn, not wherever Essentials "back" goes.
+            run_console_command(
+                f"execute in minecraft:lobby run tp {target_name} 1725.5 79 -1194.5")
+        _restore_movement(target_name)
+        _jail_holo_kill(target_name)
+        state = _jail_state_load()
+        if state.pop(target_uuid or target_name, None) is not None:
+            _jail_state_save(state)
+        if was_jailed:
+            return f"{target_name} unjailed to lobby spawn, movement + jump restored."
+        return f"{target_name} was not jailed; movement + jump restored anyway."
     if action == "alt_check":
         return alt_check(target_uuid, target_name)
     if action == "kit_reset":
@@ -660,6 +842,96 @@ def run_special_action(action, target_uuid, target_name, details):
     if action == "remove_ender_item":
         return remove_ender_item(target_uuid, target_name, details)
     raise RuntimeError(f"unknown special action {action}")
+
+
+# --- Player notifications (Rocky order 2026-12-27) ---
+# Har player-targeted admin action ke baad, agar player online ho, usi
+# player ki chat mein English notification jaye. Broadcast nahi.
+# Private actions notify nahi karte: alt_check, notes (panel-only).
+# Kick/ban/temp_ban bhi nahi — player disconnect ho jata hai, reason
+# usay disconnect screen par milta hai. Night Market/server actions
+# kisi ek player par nahi hote.
+NO_NOTIFY_ACTIONS = {"alt_check", "kick", "ban", "temp_ban",
+                     "nightmarket_set", "nightmarket_time",
+                     "nightmarket_random", "nightmarket_toggle"}
+
+
+def _notify_text(text):
+    # $ console/screen route mein garble hota hai (Essentials broadcast
+    # 2026-12-27), quotes/backslash bhi hatao.
+    return clean_text(str(text or "").replace("$", "").replace('"', "")
+                      .replace("\\", ""))
+
+
+def _money(amount):
+    try:
+        return f"{float(amount):,.0f} dollars"
+    except (TypeError, ValueError):
+        return "money"
+
+
+def _human_duration(duration):
+    m = re.fullmatch(r"(\d+)([smhdw])", str(duration or ""))
+    if not m:
+        return str(duration or "")
+    n, unit = int(m.group(1)), m.group(2)
+    names = {"s": "second", "m": "minute", "h": "hour", "d": "day", "w": "week"}
+    return f"{n} {names[unit]}{'s' if n != 1 else ''}"
+
+
+def notify_message(action, details):
+    """English notification text for an action, or None = do not notify."""
+    details = details or {}
+    amount = details.get("amount", details.get("value"))
+    reason = _notify_text(details.get("reason", ""))
+    suffix = f" Reason: {reason}" if reason else ""
+    msgs = {
+        "balance_give": f"An admin gave you {_money(amount)}.{suffix}",
+        "balance_take": f"An admin took {_money(amount)} from your balance.{suffix}",
+        "balance_set": f"An admin set your balance to {_money(amount)}.{suffix}",
+        "rank_set": f"An admin set your rank to {_notify_text(details.get('group', details.get('value', '')))}.",
+        "rank_temp": f"An admin gave you the {_notify_text(details.get('group', ''))} rank for {_human_duration(details.get('duration'))}.",
+        "op": "An admin gave you operator (OP) access.",
+        "deop": "An admin removed your operator (OP) access.",
+        "unban": "An admin unbanned you. Welcome back to Nexora.",
+        "mute": f"You were muted by an admin.{suffix}",
+        "unmute": "An admin unmuted you. You can chat again.",
+        "temp_mute": f"You were muted by an admin for {_human_duration(details.get('duration'))}.{suffix}",
+        "warn": f"You received a warning from an admin.{suffix}",
+        "give_item": f"An admin gave you {details.get('count', 1)}x {_notify_text(str(details.get('item', details.get('itemId', 'item'))).replace('_', ' ').title())}.",
+        "remove_item": f"An admin removed {details.get('count', 1)}x {_notify_text(str(details.get('item', details.get('itemId', 'item'))).replace('_', ' ').title())} from your inventory.",
+        "clear_inventory": "An admin cleared your inventory.",
+        "heal": "An admin healed you.",
+        "feed": "An admin fed you.",
+        "set_quest_points": f"An admin set your quest points to {amount}.",
+        "quest_reset": "An admin reset your quest progress.",
+        "kit_reset": "An admin reset your kit cooldowns. You can claim your kits again.",
+        "remove_ender_item": "An admin removed an item from your Ender Chest.",
+        "freeze": "You were frozen by an admin. You cannot move until you are unfrozen.",
+        "unfreeze": "An admin unfroze you. You can move again.",
+        "jail": f"You were jailed by an admin for {_human_duration(details.get('duration'))}.{suffix}",
+        "unjail": "An admin released you from jail.",
+        "gamemode": f"An admin changed your gamemode to {_notify_text(details.get('mode', ''))}.",
+        "teleport": "An admin teleported you.",
+        "potion_effect": f"An admin gave you the {_notify_text(str(details.get('effect', '')).replace('_', ' '))} effect for {details.get('minutes', 5)} minutes.",
+        "clear_effects": "An admin cleared your potion effects.",
+    }
+    return msgs.get(action)
+
+
+def notify_player(action, target_uuid, target_name, details):
+    """Tell only the target player, only if online. Never raises."""
+    try:
+        if action in NO_NOTIFY_ACTIONS or not target_name:
+            return
+        message = notify_message(action, details)
+        if not message:
+            return
+        if target_online(target_uuid) is False:
+            return
+        send_to_console(f"minecraft:tell {target_name} [Nexora] {message}")
+    except Exception as exc:  # noqa: BLE001
+        log(f"notify failed for {action} -> {target_name}: {exc}")
 
 
 def process_admin_actions():
@@ -691,6 +963,7 @@ def process_admin_actions():
                 if action in ONLINE_REQUIRED_ACTIONS and target_online(row.get("target_uuid")) is False:
                     raise RuntimeError(f"player must be online for {action} — {target} is offline")
                 result = run_special_action(action, row.get("target_uuid"), target, details)
+                notify_player(action, row.get("target_uuid"), target, details)
                 log(f"admin_actions #{rid}: {action} -> {result!r}")
                 update_row("admin_actions", rid, {"status": "done", "result": result})
             except Exception as exc:  # noqa: BLE001
@@ -747,6 +1020,7 @@ def process_admin_actions():
                         result = f"{result}\nMessage sent to {target}: {message}"
                     else:
                         result = f"{result}\nMessage NOT sent — the give could not be confirmed from its output."
+                notify_player(action, row.get("target_uuid"), target, details)
                 done = {"status": "done", "result": result}
                 if action == "nightmarket_random":
                     # Record what the plugin picked (it saves item/price to
@@ -789,6 +1063,66 @@ def process_shop_actions():
                        {"status": "failed", "result": str(exc)[:300]})
             log(f"shop_actions #{rid} failed: {exc}")
 
+# --- Night Market state sync (Rocky order 2026-12-29) ---
+# The website Economy card shows the current item, price, merchant
+# on/off and a live countdown to the next item change. The plugin is
+# the source of truth (its config.yml), so the relay watches that file
+# and publishes an audit_log row (action='nightmarket_state') whenever
+# the state changes - including auto rotations nobody triggered from
+# the panel. Staff Logs only reads action='staff_log', so these rows
+# never pollute it.
+_nm_last_state = None
+
+
+def _nm_config_state():
+    cfg_path = MC / "plugins" / "ChyrxNightMarket" / "config.yml"
+    try:
+        text = cfg_path.read_text(errors="replace")
+    except OSError:
+        return None
+    section = ""
+    values = {}
+    for line in text.splitlines():
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        if not line[0].isspace() and line.rstrip().endswith(":"):
+            section = line.strip()[:-1]
+            continue
+        m = re.match(r"\s*([A-Za-z0-9_-]+):\s*(\S+)\s*$", line)
+        if m:
+            key = f"{section}.{m.group(1)}" if section else m.group(1)
+            values[key] = m.group(2).strip("'\"")
+    item = values.get("item", "").upper()
+    if not re.fullmatch(r"[A-Z0-9_]{1,64}", item):
+        return None
+    try:
+        price = float(values.get("price", "0"))
+        interval = float(values.get("rotation.interval-hours", "2"))
+        next_change = int(float(values.get("rotation.next-change-at", "0")))
+    except ValueError:
+        return None
+    return {
+        "item": item,
+        "price": price,
+        "enabled": values.get("merchant.enabled", "true").lower() != "false",
+        "intervalHours": interval,
+        "nextChangeAt": next_change if next_change > 0 else None,
+    }
+
+
+def publish_nightmarket_state():
+    global _nm_last_state
+    state = _nm_config_state()
+    if state is None or state == _nm_last_state:
+        return
+    sb_request("POST", "audit_log", [{
+        "action": "nightmarket_state",
+        "details": state,
+    }])
+    _nm_last_state = state
+    log(f"nightmarket_state published: {state}")
+
+
 def live_loop(once=False):
     if not SUPABASE_URL or not SUPABASE_KEY:
         raise SystemExit("Live mode needs SUPABASE_URL + "
@@ -797,6 +1131,7 @@ def live_loop(once=False):
     # 10s), so a `list` round-trip lands in ~4-6s instead of ~12s. 1s would
     # hammer Supabase (each cycle is 2 REST reads); 2s is the balance.
     log("Console relay live mode: polling Supabase every 2s")
+    threading.Thread(target=jail_timer_loop, daemon=True).start()
     cycle = 0
     while True:
         try:
@@ -804,6 +1139,13 @@ def live_loop(once=False):
             process_admin_actions()
             process_shop_actions()
             cycle += 1
+            # Night Market state for the website countdown, every ~30s
+            # (and on the first cycle, so the panel is correct at once).
+            if cycle == 1 or cycle % 15 == 0:
+                try:
+                    publish_nightmarket_state()
+                except Exception as exc:  # noqa: BLE001
+                    log(f"nightmarket_state publish failed: {exc}")
             # Stale-row sweep once a minute (every 30th 2s cycle).
             if cycle % 30 == 0:
                 expire_stale_rows()

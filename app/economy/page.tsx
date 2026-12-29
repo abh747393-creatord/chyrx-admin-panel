@@ -50,10 +50,29 @@ function PickerIcon({ material }: { material: string }) {
   );
 }
 
+interface NightMarketState {
+  item: string; price: number; enabled: boolean;
+  intervalHours: number; nextChangeAt: number | null;
+}
+
+function formatCountdown(ms: number): string {
+  if (ms <= 0) return "changing now…";
+  const totalSec = Math.floor(ms / 1000);
+  const h = Math.floor(totalSec / 3600);
+  const m = Math.floor((totalSec % 3600) / 60);
+  const sec = totalSec % 60;
+  return h > 0 ? `${h}h ${m}m ${sec}s` : `${m}m ${sec}s`;
+}
+
 function NightMarketCard() {
   const { user } = useAuth();
-  const { submitNightMarket, submitNightMarketRandom, submitNightMarketTime } = useData();
+  const { submitNightMarket, submitNightMarketRandom, submitNightMarketTime, submitNightMarketToggle } = useData();
   const [current, setCurrent] = useState<{ item: string; price: number }>({ item: "DEEPSLATE", price: 2 });
+  const [merchantOn, setMerchantOn] = useState(true);
+  const [intervalHours, setIntervalHours] = useState(2);
+  const [nextChangeAt, setNextChangeAt] = useState<number | null>(null);
+  const [toggling, setToggling] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const [item, setItem] = useState("DEEPSLATE");
   const [price, setPrice] = useState("2");
   const [error, setError] = useState("");
@@ -106,16 +125,47 @@ function NightMarketCard() {
   useEffect(() => {
     const sb = getSupabase();
     if (!sb) return;
-    void sb.from("admin_actions").select("details,status,created_at")
-      .in("action", ["nightmarket_set", "nightmarket_random"]).eq("status", "done")
-      .order("created_at", { ascending: false }).limit(1)
-      .then(({ data }) => {
-        const d = (data?.[0]?.details ?? null) as { item?: string; price?: number } | null;
-        if (d?.item && typeof d.price === "number") {
-          setCurrent({ item: d.item, price: d.price });
-          setItem(d.item); setPrice(String(d.price));
+    let firstLoad = true;
+    const loadState = async () => {
+      // Live state published by the VPS relay watcher from the plugin
+      // config (item, price, on/off, rotation timer). This stays correct
+      // after auto rotations, not only after panel changes.
+      const { data: stateRows } = await sb.from("audit_log")
+        .select("details,created_at").eq("action", "nightmarket_state")
+        .order("created_at", { ascending: false }).limit(1);
+      const st = (stateRows?.[0]?.details ?? null) as Partial<NightMarketState> | null;
+      if (st?.item && typeof st.price === "number") {
+        setCurrent({ item: st.item, price: st.price });
+        setMerchantOn(st.enabled !== false);
+        if (typeof st.intervalHours === "number" && st.intervalHours > 0) {
+          setIntervalHours(st.intervalHours);
+          if (firstLoad) setDurationHours(String(st.intervalHours));
         }
-      });
+        setNextChangeAt(typeof st.nextChangeAt === "number" && st.nextChangeAt > 0
+          ? st.nextChangeAt : null);
+        if (firstLoad) { setItem(st.item); setPrice(String(st.price)); }
+        firstLoad = false;
+        return;
+      }
+      const { data } = await sb.from("admin_actions").select("details,status,created_at")
+        .in("action", ["nightmarket_set", "nightmarket_random"]).eq("status", "done")
+        .order("created_at", { ascending: false }).limit(1);
+      const d = (data?.[0]?.details ?? null) as { item?: string; price?: number } | null;
+      if (d?.item && typeof d.price === "number") {
+        setCurrent({ item: d.item, price: d.price });
+        if (firstLoad) { setItem(d.item); setPrice(String(d.price)); }
+      }
+      firstLoad = false;
+    };
+    void loadState();
+    const timer = setInterval(() => void loadState(), 15000);
+    return () => clearInterval(timer);
+  }, []);
+
+  // Live 1s countdown tick.
+  useEffect(() => {
+    const timer = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(timer);
   }, []);
 
   async function save() {
@@ -164,6 +214,18 @@ function NightMarketCard() {
     } finally { setSavingTime(false); }
   }
 
+  async function toggleMerchant() {
+    if (!user) return;
+    const next = !merchantOn;
+    setError(""); setToggling(true);
+    try {
+      await submitNightMarketToggle(user, next);
+      setMerchantOn(next);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not queue the toggle.");
+    } finally { setToggling(false); }
+  }
+
   return (
     <section className="card" style={{ marginBottom: 16 }}>
       <div className="card-head">
@@ -171,11 +233,27 @@ function NightMarketCard() {
           <h2>Night Market</h2>
           <p className="muted small" style={{ margin: 0 }}>
             Players sell this item to the Night Merchant NPC in the lobby. No per-player limit.
-            The item also rotates automatically every 2 hours to a random common item at a
-            random price (capped at $25).
-            Currently: <strong>{current.item}</strong> at <strong>${current.price}</strong> each.
+            The item also rotates automatically every {intervalHours} hours to a random common
+            item at a random price (capped at $25). Selecting an item here announces it in game.
+            Currently: <strong>{prettyItem(current.item)}</strong> at{" "}
+            <strong>${current.price}</strong> each.{" "}
+            {merchantOn ? (
+              nextChangeAt ? (
+                <>Changes in <strong>{formatCountdown(nextChangeAt - nowMs)}</strong>.</>
+              ) : (
+                <>The change timer starts after the next server restart.</>
+              )
+            ) : (
+              <strong>Merchant is OFF — NPC removed, selling closed.</strong>
+            )}
           </p>
         </div>
+        <button type="button" onClick={() => void toggleMerchant()} disabled={toggling}
+          aria-pressed={merchantOn}
+          title={merchantOn ? "Turn the Night Merchant off (NPC removed, selling closed)"
+                            : "Turn the Night Merchant on"}>
+          {toggling ? "Working…" : merchantOn ? "Merchant: ON — Turn Off" : "Merchant: OFF — Turn On"}
+        </button>
       </div>
       <div className="toolbar" style={{ marginBottom: 10 }}>
         <div className="search-box">
@@ -267,8 +345,9 @@ function NightMarketCard() {
         Any Minecraft item works — if it is not in the grid, type the exact item ID. An unknown item is
         rejected by the server and nothing changes. You can also use the in-game command
         (OP/admin only): <code>/nightmarket set &lt;item&gt; &lt;price&gt;</code> — for example{" "}
-        <code>/nightmarket set DEEPSLATE 2</code>, or <code>/nightmarket random</code> for a
-        random item and price right now.
+        <code>/nightmarket set DEEPSLATE 2</code>, <code>/nightmarket random</code> for a
+        random item and price right now, or <code>/nightmarket on</code> /{" "}
+        <code>/nightmarket off</code> to switch the merchant.
       </p>
     </section>
   );
